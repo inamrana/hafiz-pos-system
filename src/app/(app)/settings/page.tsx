@@ -103,7 +103,7 @@ export default function SettingsPage() {
       <div className="mt-8 mb-4">
         <h2 className="text-lg font-bold text-slate-800">Automatic Reports</h2>
         <p className="text-slate-500 text-sm mt-0.5">
-          The daily report is sent every night at 11:59 PM, and the monthly report on the 1st of each month.
+          The daily report is sent every night at 11:59 PM, and the monthly report at 11:59 PM on the last day of each month.
         </p>
       </div>
       <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-6 space-y-4">

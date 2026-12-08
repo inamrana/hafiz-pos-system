@@ -181,7 +181,7 @@ in for a year; the **Lock** button (top right) signs that device out. Changing
 ## Daily & monthly reports (email, optional WhatsApp)
 
 Recipients are set in **Settings → Automatic Reports**. The daily report goes out at
-11:59 PM Pakistan time, the monthly report (previous month) on the 1st; each is sent once.
+11:59 PM Pakistan time, the monthly report on the last night of the month; each is sent once.
 **Send today's report now** sends one on demand.
 
 Environment variables:

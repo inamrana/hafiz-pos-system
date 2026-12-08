@@ -11,7 +11,7 @@ import { currentDb } from './tenant-context';
 import { activityRepo, reportsRepo, settingsRepo } from './repo';
 import type { ActivityEntry } from './models';
 import { aggregate, addDays, monthEnd, prevMonth, sumTotals, toShopLocal, type PeriodTotals } from './money-report';
-import { formatCurrency, shopToday, shopNowParts } from './utils';
+import { formatCurrency, shopToday } from './utils';
 
 export type ReportKind = 'daily' | 'monthly';
 
@@ -199,9 +199,22 @@ async function sendWhatsApp(entries: string[], message: string): Promise<string[
   return errors;
 }
 
+/**
+ * Marks a report as sent (true) unless it already was. A report sent too early —
+ * a day's report before noon of that day, or a month's before noon of its last
+ * day — does not count, so the real one still goes out that night.
+ */
 async function claim(kind: ReportKind, period: string) {
   const db = await currentDb();
-  return (await db.prepare('INSERT OR IGNORE INTO report_runs (kind, period) VALUES (?, ?)').run(kind, period)).changes > 0;
+  const lastDay = kind === 'daily' ? period : monthEnd(period);
+  const cutoff = `${lastDay} 07:00:00`; // 12:00 noon Pakistan time, in UTC
+  const res = await db
+    .prepare(
+      `INSERT INTO report_runs (kind, period) VALUES (?, ?)
+       ON CONFLICT(kind, period) DO UPDATE SET sent_at = datetime('now') WHERE report_runs.sent_at < ?`,
+    )
+    .run(kind, period, cutoff);
+  return res.changes > 0;
 }
 async function unclaim(kind: ReportKind, period: string) {
   const db = await currentDb();
@@ -259,15 +272,22 @@ function shopMinutes(): number {
 }
 
 /**
- * Reports due now (shop time): yesterday's daily if missed, today's once it is
- * DAILY_TIME (or when `todayNow` is set — the nightly cron), and last month's monthly.
+ * Reports due now (shop time):
+ *  - yesterday's daily, if it was missed;
+ *  - today's daily once it is DAILY_TIME, or when `todayNow` is set (the nightly
+ *    cron, which on Vercel can fire a little early). A nightly run that lands after
+ *    midnight sends only the day that just ended, never the new, empty day;
+ *  - a month's report on its last night, and last month's if that was missed.
  */
 export function dueReports(todayNow = false): { kind: ReportKind; period: string }[] {
   const today = shopToday();
+  const mins = shopMinutes();
+  const todayClosed = mins >= DAILY_TIME || (todayNow && mins >= 12 * 60);
+  const thisMonth = today.slice(0, 7);
   const due: { kind: ReportKind; period: string }[] = [{ kind: 'daily', period: addDays(today, -1) }];
-  if (todayNow || shopMinutes() >= DAILY_TIME) due.push({ kind: 'daily', period: today });
-  const { year, month } = shopNowParts();
-  due.push({ kind: 'monthly', period: prevMonth(`${year}-${String(month).padStart(2, '0')}`) });
+  if (todayClosed) due.push({ kind: 'daily', period: today });
+  due.push({ kind: 'monthly', period: prevMonth(thisMonth) });
+  if (todayClosed && today === monthEnd(thisMonth)) due.push({ kind: 'monthly', period: thisMonth });
   return due;
 }
 

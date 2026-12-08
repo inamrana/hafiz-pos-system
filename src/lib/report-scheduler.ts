@@ -7,7 +7,7 @@ declare global {
 
 /**
  * Every minute, sends whatever report is due and not yet sent: today's daily
- * at 11:59 PM shop time (REPORT_DAILY_TIME), yesterday's if it was missed (PC was off), and last month's.
+ * at 11:59 PM shop time (REPORT_DAILY_TIME), yesterday's if it was missed (PC was off), and the month's report on its last night.
  */
 export function startReportScheduler() {
   if (global.__reportSchedulerStarted) return;
