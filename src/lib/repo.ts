@@ -1,8 +1,9 @@
 import { currentDb, writeBatch, readBatch, sql, type Statement } from './tenant-context';
 import {
   generateBillNumber, generatePurchaseNumber, generateReturnNumber, shopNowParts, shopMidnightUtc,
-  SHOP_TZ_SHIFT_SQL, toSqlTimestamp, sqlTimestampOf, shopDayRangeSql,
+  SHOP_TZ_SHIFT_SQL, toSqlTimestamp, sqlTimestampOf, shopDayRangeSql, shopToday,
 } from './utils';
+import { BILL_COST_SQL, aggregate, emptyTotals, prevMonth, sumTotals } from './money-report';
 import type {
   Item, Customer, CustomerLedgerEntry, Bill, BillItem, Supplier, Purchase, PurchaseItem,
   ActivityAction, ActivityEntry, Expense,
@@ -627,10 +628,11 @@ export const customersRepo = {
     const info = await db.prepare('INSERT INTO customers (name, phone) VALUES (?, ?)').run(data.name, data.phone || '');
     return (await this.getById(info.lastInsertRowid))!;
   },
-  async logPayment(customerId: number, amount: number, notes: string): Promise<Customer> {
+  async logPayment(customerId: number, amount: number, notes: string, method: 'CASH' | 'CARD' = 'CASH'): Promise<Customer> {
+    if (!Number.isFinite(amount) || amount <= 0) throw new Error('Payment amount must be more than zero');
     await writeBatch([
       sql('UPDATE customers SET balance = balance - ? WHERE id = ?', amount, customerId),
-      sql('INSERT INTO customer_ledger (customer_id, amount, type, notes) VALUES (?, ?, ?, ?)', customerId, amount, 'PAYMENT', notes || ''),
+      sql('INSERT INTO customer_ledger (customer_id, amount, type, notes, method) VALUES (?, ?, ?, ?, ?)', customerId, amount, 'PAYMENT', notes || '', method),
     ]);
     return (await this.getById(customerId))!;
   },
@@ -967,120 +969,86 @@ interface DailyBillRow {
 }
 
 export const reportsRepo = {
-  /** Every bill on a given calendar day (YYYY-MM-DD), with an approximate cost/profit per bill. */
+  /**
+   * Every bill on a shop-local day (YYYY-MM-DD). Udhaar bills are listed but not
+   * counted; udhaar payments received that day are counted instead (see money-report.ts).
+   */
   async daily(date: string) {
     const db = await currentDb();
     const [start, end] = shopDayRangeSql(date, date);
-    const bills = await db
-      .prepare<DailyBillRow>(
-        `SELECT b.id, b.bill_number, b.created_at, b.customer_name, b.payment_type, b.status, b.total,
-                (SELECT COUNT(*) FROM bill_items bi WHERE bi.bill_id = b.id) AS item_count,
-                (SELECT COALESCE(SUM(bi.quantity * COALESCE(bi.cost_price, i.cost_price, 0)), 0)
-                   FROM bill_items bi LEFT JOIN items i ON i.id = bi.item_id
-                  WHERE bi.bill_id = b.id) AS cost
-           FROM bills b
-          WHERE b.created_at >= ? AND b.created_at < ? AND b.status != 'RETURNED'
-          ORDER BY b.created_at ASC`
-      )
-      .all(start, end);
-
-    const totalSales = bills.reduce((s, b) => s + b.total, 0);
-    const totalCost = bills.reduce((s, b) => s + b.cost, 0);
+    const [bills, payments, byDay] = await Promise.all([
+      db
+        .prepare<DailyBillRow>(
+          `SELECT b.id, b.bill_number, b.created_at, b.customer_name, b.payment_type, b.status, b.total,
+                  (SELECT COUNT(*) FROM bill_items bi WHERE bi.bill_id = b.id) AS item_count,
+                  ${BILL_COST_SQL} AS cost
+             FROM bills b
+            WHERE b.created_at >= ? AND b.created_at < ? AND b.status != 'RETURNED'
+            ORDER BY b.created_at ASC`
+        )
+        .all(start, end),
+      db
+        .prepare<{ id: number; customer_id: number; customer_name: string; amount: number; method: string; notes: string; date: string }>(
+          `SELECT l.id, l.customer_id, COALESCE(c.name, 'Deleted customer') AS customer_name, l.amount,
+                  COALESCE(l.method, 'CASH') AS method, l.notes, l.date
+             FROM customer_ledger l LEFT JOIN customers c ON c.id = l.customer_id
+            WHERE l.type = 'PAYMENT' AND l.bill_id IS NULL AND l.date >= ? AND l.date < ?
+            ORDER BY l.date ASC`
+        )
+        .all(start, end),
+      aggregate('%Y-%m-%d', date, date),
+    ]);
+    const t = byDay.get(date) ?? emptyTotals();
     return {
-      bills: bills.map((b) => ({ ...b, profit: b.total - b.cost })),
-      totals: { billCount: bills.length, totalSales, totalCost, netProfit: totalSales - totalCost },
+      bills: bills.map((b) => {
+        const counted = b.payment_type !== 'UDHAAR';
+        return { ...b, counted, profit: counted ? b.total - b.cost : 0 };
+      }),
+      udhaarPayments: payments,
+      totals: t,
     };
   },
 
   /** Sales/cost/profit grouped by month for the last `months` months (default 12), oldest first. */
   async monthly(months = 12) {
-    const db = await currentDb();
-    const today = shopNowParts();
-    const start = shopMidnightUtc({ year: today.year, month: today.month - (months - 1), day: 1 });
-
-    const salesRows = await db
-      .prepare<{ month: string; count: number; total: number }>(
-        `SELECT strftime('%Y-%m', datetime(created_at, ${SHOP_TZ_SHIFT_SQL})) AS month, COUNT(*) AS count, COALESCE(SUM(total), 0) AS total
-           FROM bills WHERE status != 'RETURNED' AND created_at >= ?
-          GROUP BY month`
-      )
-      .all(toSqlTimestamp(start));
-
-    const costRows = await db
-      .prepare<{ month: string; cost: number }>(
-        `SELECT strftime('%Y-%m', datetime(b.created_at, ${SHOP_TZ_SHIFT_SQL})) AS month, COALESCE(SUM(bi.quantity * COALESCE(bi.cost_price, i.cost_price, 0)), 0) AS cost
-           FROM bill_items bi JOIN bills b ON b.id = bi.bill_id LEFT JOIN items i ON i.id = bi.item_id
-          WHERE b.status != 'RETURNED' AND b.created_at >= ?
-          GROUP BY month`
-      )
-      .all(toSqlTimestamp(start));
-
-    const salesMap = new Map(salesRows.map((r) => [r.month, r]));
-    const costMap = new Map(costRows.map((r) => [r.month, r.cost]));
-
+    const today = shopToday();
+    let firstMonth = today.slice(0, 7);
+    for (let i = 1; i < months; i++) firstMonth = prevMonth(firstMonth);
+    const map = await aggregate('%Y-%m', `${firstMonth}-01`, today);
     const rows = [];
+    let key = firstMonth;
     for (let i = 0; i < months; i++) {
-      // Date.UTC normalizes an out-of-range month itself, so this correctly carries the year.
-      const cursor = new Date(Date.UTC(today.year, today.month - 1 - (months - 1) + i, 1));
-      const key = `${cursor.getUTCFullYear()}-${String(cursor.getUTCMonth() + 1).padStart(2, '0')}`;
-      const sales = salesMap.get(key);
-      const total = sales?.total || 0;
-      const cost = costMap.get(key) || 0;
+      const t = map.get(key) ?? emptyTotals();
       rows.push({
         month: key,
-        label: cursor.toLocaleDateString('en-US', { month: 'short', year: '2-digit', timeZone: 'UTC' }),
-        count: sales?.count || 0,
-        total,
-        cost,
-        profit: total - cost,
+        label: new Date(`${key}-01T00:00:00Z`).toLocaleDateString('en-US', { month: 'short', year: '2-digit', timeZone: 'UTC' }),
+        count: t.billCount,
+        total: t.totalSales,
+        cost: t.totalCost,
+        profit: t.netProfit,
+        udhaarGiven: t.udhaarGiven,
+        udhaarReceived: t.udhaarReceived,
       });
+      const [y, m] = key.split('-').map(Number);
+      key = new Date(Date.UTC(y, m, 1)).toISOString().slice(0, 7);
     }
-
-    const totalSales = rows.reduce((s, r) => s + r.total, 0);
-    const totalCost = rows.reduce((s, r) => s + r.cost, 0);
-    const billCount = rows.reduce((s, r) => s + r.count, 0);
-    return { rows, totals: { billCount, totalSales, totalCost, netProfit: totalSales - totalCost } };
+    const all = sumTotals([...map.values()]);
+    return { rows, totals: { billCount: all.billCount, totalSales: all.totalSales, totalCost: all.totalCost, netProfit: all.netProfit, udhaarGiven: all.udhaarGiven, udhaarReceived: all.udhaarReceived } };
   },
 
   /** Sales/cost/profit grouped by year for the last `years` years (default 5), oldest first. */
   async yearly(years = 5) {
-    const db = await currentDb();
-    const startYear = shopNowParts().year - (years - 1);
-    const start = shopMidnightUtc({ year: startYear, month: 1, day: 1 });
-
-    const salesRows = await db
-      .prepare<{ year: string; count: number; total: number }>(
-        `SELECT strftime('%Y', datetime(created_at, ${SHOP_TZ_SHIFT_SQL})) AS year, COUNT(*) AS count, COALESCE(SUM(total), 0) AS total
-           FROM bills WHERE status != 'RETURNED' AND created_at >= ?
-          GROUP BY year`
-      )
-      .all(toSqlTimestamp(start));
-
-    const costRows = await db
-      .prepare<{ year: string; cost: number }>(
-        `SELECT strftime('%Y', datetime(b.created_at, ${SHOP_TZ_SHIFT_SQL})) AS year, COALESCE(SUM(bi.quantity * COALESCE(bi.cost_price, i.cost_price, 0)), 0) AS cost
-           FROM bill_items bi JOIN bills b ON b.id = bi.bill_id LEFT JOIN items i ON i.id = bi.item_id
-          WHERE b.status != 'RETURNED' AND b.created_at >= ?
-          GROUP BY year`
-      )
-      .all(toSqlTimestamp(start));
-
-    const salesMap = new Map(salesRows.map((r) => [r.year, r]));
-    const costMap = new Map(costRows.map((r) => [r.year, r.cost]));
-
+    const today = shopToday();
+    const startYear = Number(today.slice(0, 4)) - (years - 1);
+    const map = await aggregate('%Y', `${startYear}-01-01`, today);
     const rows = [];
     for (let i = 0; i < years; i++) {
       const year = String(startYear + i);
-      const sales = salesMap.get(year);
-      const total = sales?.total || 0;
-      const cost = costMap.get(year) || 0;
-      rows.push({ year, count: sales?.count || 0, total, cost, profit: total - cost });
+      const t = map.get(year) ?? emptyTotals();
+      rows.push({ year, count: t.billCount, total: t.totalSales, cost: t.totalCost, profit: t.netProfit });
     }
-
-    const totalSales = rows.reduce((s, r) => s + r.total, 0);
-    const totalCost = rows.reduce((s, r) => s + r.cost, 0);
-    const billCount = rows.reduce((s, r) => s + r.count, 0);
-    return { rows, totals: { billCount, totalSales, totalCost, netProfit: totalSales - totalCost } };
+    const all = sumTotals([...map.values()]);
+    return { rows, totals: { billCount: all.billCount, totalSales: all.totalSales, totalCost: all.totalCost, netProfit: all.netProfit } };
   },
 
   /** Current inventory valuation snapshot — not date-scoped, reflects stock right now. */
@@ -1158,6 +1126,48 @@ export const reportsRepo = {
     return {
       products,
       totals: { totalRevenue, totalCost, totalProfit: totalRevenue - totalCost, totalQuantity, productCount: products.length },
+    };
+  },
+
+  /**
+   * Every sale of one product (by item id, or by name for custom lines) — date, time,
+   * customer, quantity, price and bill — plus a per-customer summary.
+   */
+  async productBuyers(opts: { itemId?: number | null; name?: string; from?: string; to?: string }) {
+    const db = await currentDb();
+    const clauses: string[] = ["b.status != 'RETURNED'"];
+    const params: (string | number)[] = [];
+    if (opts.itemId) { clauses.push('bi.item_id = ?'); params.push(opts.itemId); }
+    else { clauses.push('bi.item_id IS NULL AND bi.name = ?'); params.push(opts.name || ''); }
+    if (opts.from) { clauses.push('b.created_at >= ?'); params.push(sqlTimestampOf(opts.from)); }
+    if (opts.to) { clauses.push('b.created_at <= ?'); params.push(sqlTimestampOf(opts.to)); }
+    const rows = await db
+      .prepare<{
+        bill_item_id: number; bill_id: number; bill_number: string; created_at: string; customer_name: string;
+        payment_type: string; quantity: number; returned_quantity: number; price: number;
+      }>(
+        `SELECT bi.id AS bill_item_id, b.id AS bill_id, b.bill_number, b.created_at,
+                COALESCE(NULLIF(b.customer_name, ''), 'Walk-in Customer') AS customer_name, b.payment_type,
+                bi.quantity, bi.returned_quantity, bi.price
+           FROM bill_items bi JOIN bills b ON b.id = bi.bill_id
+          WHERE ${clauses.join(' AND ')}
+          ORDER BY b.created_at DESC LIMIT 2000`
+      )
+      .all(...params);
+    const sales = rows.map((r) => ({ ...r, netQty: r.quantity - r.returned_quantity }));
+    const byCustomer = new Map<string, { customer: string; times: number; quantity: number; amount: number; lastBought: string }>();
+    for (const r of sales) {
+      const c = byCustomer.get(r.customer_name) ?? { customer: r.customer_name, times: 0, quantity: 0, amount: 0, lastBought: r.created_at };
+      c.times += 1;
+      c.quantity += r.netQty;
+      c.amount += r.netQty * r.price;
+      if (r.created_at > c.lastBought) c.lastBought = r.created_at;
+      byCustomer.set(r.customer_name, c);
+    }
+    return {
+      sales,
+      customers: [...byCustomer.values()].sort((a, b) => b.quantity - a.quantity),
+      truncated: rows.length >= 2000,
     };
   },
 

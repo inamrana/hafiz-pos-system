@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react';
 import { Search, Plus, X, ChevronDown, ChevronUp, Trash2 } from 'lucide-react';
 import { formatCurrency, parseServerDate } from '@/lib/utils';
 
-interface LedgerEntry { amount: number; type: string; date: string; notes: string; }
+interface LedgerEntry { amount: number; type: string; date: string; notes: string; method?: string; }
 interface Customer { id: number; name: string; phone: string; balance: number; ledger: LedgerEntry[]; }
 
 export default function UdhaarPage() {
@@ -14,6 +14,7 @@ export default function UdhaarPage() {
   const [payModal, setPayModal] = useState<Customer | null>(null);
   const [payAmount, setPayAmount] = useState('');
   const [payNotes, setPayNotes] = useState('');
+  const [payMethod, setPayMethod] = useState<'CASH' | 'CARD'>('CASH');
   const [processing, setProcessing] = useState(false);
 
   const load = async (q = '') => {
@@ -27,12 +28,18 @@ export default function UdhaarPage() {
   const logPayment = async () => {
     if (!payModal || !payAmount) return;
     setProcessing(true);
-    await fetch('/api/customers', {
+    const res = await fetch('/api/customers', {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ customerId: payModal.id, amount: Number(payAmount), notes: payNotes }),
+      body: JSON.stringify({ customerId: payModal.id, amount: Number(payAmount), notes: payNotes, method: payMethod }),
     });
-    setProcessing(false); setPayModal(null); setPayAmount(''); setPayNotes('');
+    setProcessing(false);
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      alert(data.error || 'Failed to log payment');
+      return;
+    }
+    setPayModal(null); setPayAmount(''); setPayNotes(''); setPayMethod('CASH');
     load(search);
   };
 
@@ -104,7 +111,7 @@ export default function UdhaarPage() {
                     <div key={i} className="flex justify-between text-sm">
                       <div>
                         <span className={`text-xs font-bold px-2 py-0.5 rounded mr-2 ${e.type === 'CREDIT' ? 'bg-red-100 text-red-600' : 'bg-green-100 text-green-600'}`}>{e.type}</span>
-                        <span className="text-slate-500">{e.notes || '—'}</span>
+                        <span className="text-slate-500">{e.notes || '—'}{e.type === 'PAYMENT' && e.method === 'CARD' ? ' (card)' : ''}</span>
                       </div>
                       <div className="text-right">
                         <span className={`font-bold ${e.type === 'CREDIT' ? 'text-red-600' : 'text-green-600'}`}>{e.type === 'CREDIT' ? '+' : '-'}{formatCurrency(e.amount)}</span>
@@ -135,6 +142,15 @@ export default function UdhaarPage() {
               <div>
                 <label className="block text-xs font-semibold text-slate-500 mb-1">Payment Amount (Rs)</label>
                 <input autoFocus type="number" value={payAmount} onChange={(e) => setPayAmount(e.target.value)} className="w-full border border-slate-200 rounded-xl px-4 py-3 text-xl font-bold focus:outline-none focus:ring-2 focus:ring-green-500" placeholder="0" />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-500 mb-1">Paid by</label>
+                <div className="grid grid-cols-2 gap-2 bg-slate-100 p-1 rounded-xl">
+                  {(['CASH', 'CARD'] as const).map((m) => (
+                    <button key={m} type="button" onClick={() => setPayMethod(m)} className={`py-2 rounded-lg text-sm font-bold ${payMethod === m ? 'bg-white shadow-sm text-slate-800' : 'text-slate-500'}`}>{m === 'CASH' ? 'Cash' : 'Card'}</button>
+                  ))}
+                </div>
+                <p className="text-xs text-slate-400 mt-1">This amount is added to today&apos;s sale in the daily report.</p>
               </div>
               <div>
                 <label className="block text-xs font-semibold text-slate-500 mb-1">Notes (Optional)</label>

@@ -21,9 +21,13 @@ export async function POST(req: NextRequest) {
 // Log a payment
 export async function PUT(req: NextRequest) {
   return withAuth(req, async () => {
-    const { customerId, amount, notes } = await req.json();
-    const customer = await customersRepo.logPayment(Number(customerId), Number(amount), notes);
-    return NextResponse.json(customer);
+    const { customerId, amount, notes, method } = await req.json();
+    try {
+      const customer = await customersRepo.logPayment(Number(customerId), Number(amount), notes, method === 'CARD' ? 'CARD' : 'CASH');
+      return NextResponse.json(customer);
+    } catch (e) {
+      return NextResponse.json({ error: e instanceof Error ? e.message : 'Failed to log payment' }, { status: 400 });
+    }
   });
 }
 

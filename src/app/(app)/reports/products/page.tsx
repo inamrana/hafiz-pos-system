@@ -1,9 +1,9 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
-import { BarChart3, Search, Download, Printer } from 'lucide-react';
+import { BarChart3, Search, Download, Printer, X } from 'lucide-react';
 import * as XLSX from 'xlsx';
-import { formatCurrency } from '@/lib/utils';
+import { formatCurrency, parseServerDate } from '@/lib/utils';
 
 interface ProductRow {
   item_id: number | null;
@@ -18,6 +18,106 @@ interface ProductRow {
 interface ProductData {
   products: ProductRow[];
   totals: { totalRevenue: number; totalCost: number; totalProfit: number; totalQuantity: number; productCount: number };
+}
+
+interface BuyerSale {
+  bill_item_id: number; bill_number: string; created_at: string; customer_name: string;
+  payment_type: string; quantity: number; returned_quantity: number; netQty: number; price: number;
+}
+interface BuyerCustomer { customer: string; times: number; quantity: number; amount: number; lastBought: string }
+interface BuyersData { sales: BuyerSale[]; customers: BuyerCustomer[]; truncated: boolean }
+
+const fmtDate = (ts: string) => parseServerDate(ts).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
+const fmtTime = (ts: string) => parseServerDate(ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+
+/** "Who bought it": every sale of one product with date, time and customer. */
+function BuyersModal({ product, range, onClose }: { product: ProductRow; range: { from?: string; to?: string }; onClose: () => void }) {
+  const [data, setData] = useState<BuyersData | null>(null);
+  const [tab, setTab] = useState<'sales' | 'customers'>('sales');
+
+  useEffect(() => {
+    const params = new URLSearchParams({ buyers: '1' });
+    if (product.item_id) params.set('itemId', String(product.item_id));
+    else params.set('name', product.name);
+    if (range.from) params.set('from', range.from);
+    if (range.to) params.set('to', range.to);
+    fetch(`/api/reports/products?${params}`).then((r) => r.json()).then(setData);
+  }, [product, range.from, range.to]);
+
+  return (
+    <div className="no-print fixed inset-0 bg-black/50 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+      <div className="bg-white rounded-2xl shadow-2xl w-full max-w-3xl max-h-[90vh] flex flex-col">
+        <div className="flex items-center justify-between p-6 border-b border-slate-200">
+          <div>
+            <h2 className="text-lg font-bold text-slate-800">{product.name}</h2>
+            <p className="text-xs text-slate-400">Who bought it and when · {product.quantitySold} sold in this period</p>
+          </div>
+          <button onClick={onClose}><X size={20} className="text-slate-400" /></button>
+        </div>
+        <div className="px-6 pt-4">
+          <div className="flex bg-slate-100 p-1 rounded-xl w-fit">
+            {([['sales', 'Every sale'], ['customers', 'By customer']] as const).map(([t, label]) => (
+              <button key={t} onClick={() => setTab(t)} className={`px-4 py-2 rounded-lg text-xs font-bold ${tab === t ? 'bg-white shadow-sm text-slate-800' : 'text-slate-500'}`}>{label}</button>
+            ))}
+          </div>
+        </div>
+        <div className="p-6 overflow-y-auto">
+          {!data ? (
+            <p className="text-center py-8 text-slate-400 text-sm">Loading...</p>
+          ) : data.sales.length === 0 ? (
+            <p className="text-center py-8 text-slate-400 text-sm">No sales in this period.</p>
+          ) : tab === 'sales' ? (
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="bg-slate-50 border-b border-slate-200 text-left text-[11px] font-bold text-slate-500 uppercase">
+                  <th className="px-3 py-2">Date</th><th className="px-3 py-2">Time</th><th className="px-3 py-2">Customer</th>
+                  <th className="px-3 py-2 text-right">Qty</th><th className="px-3 py-2 text-right">Price</th>
+                  <th className="px-3 py-2 text-right">Total</th><th className="px-3 py-2">Bill</th><th className="px-3 py-2">Paid</th>
+                </tr>
+              </thead>
+              <tbody>
+                {data.sales.map((r) => (
+                  <tr key={r.bill_item_id} className="border-b border-slate-50">
+                    <td className="px-3 py-2 whitespace-nowrap">{fmtDate(r.created_at)}</td>
+                    <td className="px-3 py-2 text-slate-500">{fmtTime(r.created_at)}</td>
+                    <td className="px-3 py-2 font-semibold text-slate-800">{r.customer_name}</td>
+                    <td className="px-3 py-2 text-right font-bold">
+                      {r.netQty}{r.returned_quantity > 0 && <span className="block text-[10px] text-red-500">{r.returned_quantity} returned</span>}
+                    </td>
+                    <td className="px-3 py-2 text-right text-slate-500">{formatCurrency(r.price)}</td>
+                    <td className="px-3 py-2 text-right font-semibold">{formatCurrency(r.netQty * r.price)}</td>
+                    <td className="px-3 py-2 text-blue-600 text-xs">{r.bill_number}</td>
+                    <td className="px-3 py-2 text-xs">{r.payment_type}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          ) : (
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="bg-slate-50 border-b border-slate-200 text-left text-[11px] font-bold text-slate-500 uppercase">
+                  <th className="px-3 py-2">Customer</th><th className="px-3 py-2 text-right">Times</th>
+                  <th className="px-3 py-2 text-right">Qty</th><th className="px-3 py-2 text-right">Amount</th><th className="px-3 py-2">Last bought</th>
+                </tr>
+              </thead>
+              <tbody>
+                {data.customers.map((c) => (
+                  <tr key={c.customer} className="border-b border-slate-50">
+                    <td className="px-3 py-2 font-semibold text-slate-800">{c.customer}</td>
+                    <td className="px-3 py-2 text-right">{c.times}</td>
+                    <td className="px-3 py-2 text-right font-bold">{c.quantity}</td>
+                    <td className="px-3 py-2 text-right">{formatCurrency(c.amount)}</td>
+                    <td className="px-3 py-2 text-slate-500">{fmtDate(c.lastBought)} {fmtTime(c.lastBought)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+          {data?.truncated && <p className="text-xs text-slate-400 mt-3">Showing the latest 2,000 sales — pick a shorter period to see older ones.</p>}
+        </div>
+      </div>
+    </div>
+  );
 }
 
 type Period = 'TODAY' | 'MONTH' | 'YEAR' | 'ALL' | 'CUSTOM';
@@ -53,6 +153,8 @@ export default function ProductReportPage() {
   const [customFrom, setCustomFrom] = useState('');
   const [customTo, setCustomTo] = useState('');
   const [shop, setShop] = useState({ shopName: 'Mart POS' });
+  const [category, setCategory] = useState('ALL');
+  const [buyersOf, setBuyersOf] = useState<ProductRow | null>(null);
 
   useEffect(() => {
     fetch('/api/settings').then((r) => r.json()).then((s) => setShop({ shopName: s.shopName || 'Mart POS' }));
@@ -73,9 +175,12 @@ export default function ProductReportPage() {
   const filtered = useMemo(() => {
     if (!data) return [];
     const q = search.trim().toLowerCase();
-    if (!q) return data.products;
-    return data.products.filter((p) => p.name.toLowerCase().includes(q) || p.category.toLowerCase().includes(q));
-  }, [data, search]);
+    return data.products.filter((p) =>
+      (category === 'ALL' || p.category === category) &&
+      (!q || p.name.toLowerCase().includes(q) || p.category.toLowerCase().includes(q))
+    );
+  }, [data, search, category]);
+  const categories = useMemo(() => [...new Set((data?.products || []).map((p) => p.category))].sort(), [data]);
 
   const cards = data
     ? [
@@ -166,7 +271,11 @@ export default function ProductReportPage() {
               className="w-full pl-10 pr-4 py-2 border border-slate-200 rounded-xl bg-white focus:outline-none focus:ring-2 focus:ring-blue-500 text-sm"
             />
           </div>
-          <p className="text-xs text-slate-400">{filtered.length} product{filtered.length !== 1 ? 's' : ''}</p>
+          <select value={category} onChange={(e) => setCategory(e.target.value)} className="border border-slate-200 bg-white rounded-xl px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500">
+            <option value="ALL">All categories</option>
+            {categories.map((c) => <option key={c} value={c}>{c}</option>)}
+          </select>
+          <p className="text-xs text-slate-400 whitespace-nowrap">{filtered.length} product{filtered.length !== 1 ? 's' : ''} · click one to see who bought it</p>
         </div>
         <div className="overflow-x-auto">
           <table className="w-full">
@@ -188,7 +297,7 @@ export default function ProductReportPage() {
                 <tr><td colSpan={7} className="text-center py-10 text-slate-400 text-sm">No products sold in this period.</td></tr>
               ) : (
                 filtered.map((p) => (
-                  <tr key={`${p.item_id ?? 'custom'}-${p.name}`} className="border-b border-slate-100 hover:bg-slate-50 text-sm">
+                  <tr key={`${p.item_id ?? 'custom'}-${p.name}`} onClick={() => setBuyersOf(p)} className="border-b border-slate-100 hover:bg-blue-50 text-sm cursor-pointer">
                     <td className="px-5 py-3 font-semibold text-slate-800">{p.name}</td>
                     <td className="px-5 py-3">
                       <span className="text-[11px] font-bold px-2 py-0.5 rounded-full border bg-slate-50 border-slate-200 text-slate-500">{p.category}</span>
@@ -221,6 +330,10 @@ export default function ProductReportPage() {
           </table>
         </div>
       </div>
+
+      {buyersOf && (
+        <BuyersModal product={buyersOf} range={periodRange(period, customFrom, customTo)} onClose={() => setBuyersOf(null)} />
+      )}
     </div>
   );
 }

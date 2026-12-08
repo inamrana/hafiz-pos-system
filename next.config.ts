@@ -9,7 +9,7 @@ const nextConfig: NextConfig = {
     // (e.g. a parent folder on a dev machine) never gets misdetected as root.
     root: path.resolve(__dirname),
   },
-  serverExternalPackages: ["@libsql/client", "libsql"],
+  serverExternalPackages: ["@libsql/client", "libsql", "nodemailer"],
   // The dynamic fs.existsSync/mkdirSync calls in db.ts (resolving DATA_DIR at
   // runtime, used only for the local-file fallback) make Next's file tracer
   // conservatively pull in the whole ./data directory — which is exactly where

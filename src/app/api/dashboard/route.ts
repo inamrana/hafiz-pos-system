@@ -2,57 +2,34 @@ import { NextRequest, NextResponse } from 'next/server';
 import { currentDb } from '@/lib/tenant-context';
 import { itemsRepo, settingsRepo } from '@/lib/repo';
 import { withAuth } from '@/lib/api-auth';
-import { shopNowParts, shopMidnightUtc, toSqlTimestamp, SHOP_TZ_SHIFT_SQL } from '@/lib/utils';
+import { shopNowParts, shopMidnightUtc, toSqlTimestamp, shopToday } from '@/lib/utils';
+import { aggregate, addDays, sumTotals } from '@/lib/money-report';
 
 export async function GET(req: NextRequest) {
   return withAuth(req, async () => {
     const db = await currentDb();
 
     const today = shopNowParts();
-    const todayStart = shopMidnightUtc(today);
     const monthStart = shopMidnightUtc({ ...today, day: 1 });
-    const yearStart = shopMidnightUtc({ year: today.year, month: 1, day: 1 });
-    const sevenDaysAgo = new Date(todayStart.getTime() - 6 * 86400000);
 
     // All of these are independent — fire them together instead of awaiting one
     // at a time, since each round trip to a remote Turso database adds up fast.
     const [
       settings,
-      todaySales,
-      monthlySales,
-      yearlySales,
+      byDay,
       totalUdhaar,
       totalPayables,
       totalItems,
       lowStockItems,
-      dailyChart,
       topItems,
     ] = await Promise.all([
       settingsRepo.getAll(),
-      db
-        .prepare<{ total: number; count: number }>(
-          "SELECT COALESCE(SUM(total),0) AS total, COUNT(*) AS count FROM bills WHERE created_at >= ? AND status != 'RETURNED'"
-        )
-        .get(toSqlTimestamp(todayStart)) as Promise<{ total: number; count: number }>,
-      db
-        .prepare<{ total: number; count: number }>(
-          "SELECT COALESCE(SUM(total),0) AS total, COUNT(*) AS count FROM bills WHERE created_at >= ? AND status != 'RETURNED'"
-        )
-        .get(toSqlTimestamp(monthStart)) as Promise<{ total: number; count: number }>,
-      db
-        .prepare<{ total: number }>("SELECT COALESCE(SUM(total),0) AS total FROM bills WHERE created_at >= ? AND status != 'RETURNED'")
-        .get(toSqlTimestamp(yearStart)) as Promise<{ total: number }>,
+      // Per-day totals for this year; udhaar counts on the day it's paid (see money-report.ts).
+      aggregate('%Y-%m-%d', `${today.year}-01-01`, shopToday()),
       db.prepare<{ total: number }>('SELECT COALESCE(SUM(balance),0) AS total FROM customers').get() as Promise<{ total: number }>,
       db.prepare<{ total: number }>('SELECT COALESCE(SUM(balance),0) AS total FROM suppliers').get() as Promise<{ total: number }>,
       db.prepare<{ c: number }>('SELECT COUNT(*) AS c FROM items WHERE archived = 0').get() as Promise<{ c: number }>,
       itemsRepo.lowStock(),
-      db
-        .prepare(
-          `SELECT date(datetime(created_at, ${SHOP_TZ_SHIFT_SQL})) AS _id, COALESCE(SUM(total),0) AS total, COUNT(*) AS count
-           FROM bills WHERE created_at >= ? AND status != 'RETURNED'
-           GROUP BY date(datetime(created_at, ${SHOP_TZ_SHIFT_SQL})) ORDER BY _id ASC`
-        )
-        .all(toSqlTimestamp(sevenDaysAgo)),
       db
         .prepare(
           `SELECT bi.name, SUM(bi.quantity) AS totalQty, SUM(bi.total) AS totalRevenue
@@ -62,6 +39,21 @@ export async function GET(req: NextRequest) {
         )
         .all(toSqlTimestamp(monthStart)),
     ]);
+
+    const todayKey = shopToday();
+    const monthKey = todayKey.slice(0, 7);
+    const days = [...byDay.entries()];
+    const todayT = sumTotals(days.filter(([d]) => d === todayKey).map(([, t]) => t));
+    const monthT = sumTotals(days.filter(([d]) => d.startsWith(monthKey)).map(([, t]) => t));
+    const yearT = sumTotals(days.map(([, t]) => t));
+    const todaySales = { total: todayT.totalSales, count: todayT.billCount };
+    const monthlySales = { total: monthT.totalSales, count: monthT.billCount };
+    const yearlySales = { total: yearT.totalSales };
+    const chartFrom = addDays(todayKey, -6);
+    const dailyChart = days
+      .filter(([d]) => d >= chartFrom)
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([d, t]) => ({ _id: d, total: t.totalSales, count: t.billCount }));
 
     const nearExpiryDays = Number(settings.nearExpiryDays || 30);
     const expiringBatches = await itemsRepo.expiringBatches(nearExpiryDays);

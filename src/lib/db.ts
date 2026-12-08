@@ -186,6 +186,15 @@ CREATE INDEX IF NOT EXISTS idx_return_items_item ON return_items(item_id);
 CREATE INDEX IF NOT EXISTS idx_return_items_return ON return_items(return_id);
 CREATE INDEX IF NOT EXISTS idx_returns_created ON returns(created_at);
 CREATE INDEX IF NOT EXISTS idx_returns_bill ON returns(bill_id);
+
+-- Which automatic reports (daily / monthly email) have already gone out.
+CREATE TABLE IF NOT EXISTS report_runs (
+  kind TEXT NOT NULL,
+  period TEXT NOT NULL,
+  sent_at TEXT NOT NULL DEFAULT (datetime('now')),
+  PRIMARY KEY (kind, period)
+);
+CREATE INDEX IF NOT EXISTS idx_customer_ledger_date ON customer_ledger(date);
 `;
 
 /**
@@ -193,7 +202,7 @@ CREATE INDEX IF NOT EXISTS idx_returns_bill ON returns(bill_id);
  * cold start costs ONE small query once the database is up to date — instead of
  * re-running every CREATE/ALTER statement on every serverless cold start.
  */
-const SCHEMA_VERSION = 2;
+const SCHEMA_VERSION = 3;
 
 declare global {
   // eslint-disable-next-line no-var
@@ -257,6 +266,8 @@ async function migrate(client: Client) {
   await addColumnIfMissing(client, 'items', 'name_key', "name_key TEXT NOT NULL DEFAULT ''");
   await addColumnIfMissing(client, 'bills', 'client_ref', 'client_ref TEXT');
   await addColumnIfMissing(client, 'purchases', 'notes', "notes TEXT DEFAULT ''");
+  // How an udhaar payment was received; older payments are treated as cash.
+  await addColumnIfMissing(client, 'customer_ledger', 'method', "method TEXT NOT NULL DEFAULT 'CASH'");
 
   // Fill name_key for existing items so duplicate checks are an index lookup
   // instead of reading the whole items table.

@@ -166,3 +166,44 @@ set your shop name, near-expiry threshold, etc.
   ```bash
   tar czf /backups/hafiz-pos-$(date +%F).tar.gz -C /var/lib/hafiz-pos/data .
   ```
+
+---
+
+## Password lock
+
+The whole app (every page and every `/api` route) is locked behind one shop password.
+Set it as an environment variable — on Vercel: **Project → Settings → Environment
+Variables** → `APP_PASSWORD`, then redeploy. Each device signs in once and stays signed
+in for a year; the **Lock** button (top right) signs that device out. Changing
+`APP_PASSWORD` signs every device out. If `APP_PASSWORD` is not set, the app stays open
+(as before) — so set it.
+
+## Daily & monthly reports (email, optional WhatsApp)
+
+Recipients are set in **Settings → Automatic Reports**. The daily report goes out around
+11 PM Pakistan time, the monthly report (previous month) on the 1st; each is sent once.
+**Send today's report now** sends one on demand.
+
+Environment variables:
+
+| Variable | Value |
+|---|---|
+| `SMTP_USER` | Gmail address that sends the reports |
+| `SMTP_PASS` | a Gmail **App password** (Google Account → Security → 2-Step Verification → App passwords) |
+| `CRON_SECRET` | any long random text — Vercel's cron uses it to call `/api/cron/reports` |
+| `SMTP_HOST` / `SMTP_PORT` / `SMTP_FROM` | optional; default `smtp.gmail.com` / `465` / `SMTP_USER` |
+| `REPORT_DAILY_HOUR` | optional; default `23` |
+
+On Vercel, `vercel.json` schedules the cron at 23:05 and 09:00 Pakistan time (the
+morning run catches anything missed). The desktop/self-hosted app sends reports itself
+while running (`DISABLE_REPORT_SCHEDULER=1` turns that off).
+
+WhatsApp (optional, free via CallMeBot, for your own numbers): activate each number as
+described at <https://www.callmebot.com/blog/free-api-whatsapp-messages/>, then add a
+line `03001234567:APIKEY` per number in Settings.
+
+## How sales are counted
+
+Udhaar bills are listed in reports but only counted as sale on the day the customer
+pays (cash or card, chosen when logging the payment); the cost of those goods is counted
+with the payment too. Older udhaar payments recorded before this change count as cash.

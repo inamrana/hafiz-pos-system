@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { CalendarDays, Printer, Receipt, X } from 'lucide-react';
+import { CalendarDays, Printer, Receipt, X, HandCoins } from 'lucide-react';
 import { formatCurrency, parseServerDate, localDateInput } from '@/lib/utils';
 
 interface DailyBill {
@@ -15,11 +15,21 @@ interface DailyBill {
   item_count: number;
   cost: number;
   profit: number;
+  counted: boolean;
+}
+
+interface UdhaarPayment { id: number; customer_name: string; amount: number; method: string; notes: string; date: string }
+
+interface Totals {
+  billCount: number; cashSales: number; cardSales: number; udhaarGiven: number; udhaarGivenCount: number;
+  udhaarReceived: number; udhaarReceivedCash: number; udhaarReceivedCard: number; totalSales: number;
+  totalCost: number; netProfit: number; cashInHand: number; cardTotal: number; cashRefunds: number;
 }
 
 interface DailyData {
   bills: DailyBill[];
-  totals: { billCount: number; totalSales: number; totalCost: number; netProfit: number };
+  udhaarPayments: UdhaarPayment[];
+  totals: Totals;
 }
 
 interface BillDetailLine {
@@ -87,12 +97,17 @@ export default function DailyReportPage() {
 
   const prettyDate = new Date(date + 'T00:00:00').toLocaleDateString('en-US', { day: '2-digit', month: 'short', year: 'numeric' });
 
-  const cards = data
+  const t = data?.totals;
+  const cards = t
     ? [
-        { label: 'Bills', value: data.totals.billCount.toLocaleString(), color: 'text-slate-800' },
-        { label: 'Total Sales', value: formatCurrency(data.totals.totalSales), color: 'text-slate-800' },
-        { label: 'Total Cost', value: formatCurrency(data.totals.totalCost), color: 'text-slate-800' },
-        { label: 'Net Profit', value: formatCurrency(data.totals.netProfit), color: data.totals.netProfit >= 0 ? 'text-green-600' : 'text-red-600' },
+        { label: 'Total Sale', value: formatCurrency(t.totalSales), sub: 'Cash + card + udhaar received', color: 'text-slate-800' },
+        { label: 'Cost', value: formatCurrency(t.totalCost), sub: '', color: 'text-slate-800' },
+        { label: 'Profit', value: formatCurrency(t.netProfit), sub: '', color: t.netProfit >= 0 ? 'text-green-600' : 'text-red-600' },
+        { label: 'Bills', value: t.billCount.toLocaleString(), sub: '', color: 'text-slate-800' },
+        { label: 'Cash in Hand', value: formatCurrency(t.cashInHand), sub: t.cashRefunds ? `after ${formatCurrency(t.cashRefunds)} refunds` : 'Cash bills + cash udhaar received', color: 'text-green-700' },
+        { label: 'Card', value: formatCurrency(t.cardTotal), sub: 'Card bills + card udhaar received', color: 'text-blue-700' },
+        { label: 'Udhaar Given', value: formatCurrency(t.udhaarGiven), sub: `${t.udhaarGivenCount} bill(s) — counted when paid`, color: 'text-orange-600' },
+        { label: 'Udhaar Received', value: formatCurrency(t.udhaarReceived), sub: 'Included in Total Sale', color: 'text-emerald-600' },
       ]
     : [];
 
@@ -111,7 +126,7 @@ export default function DailyReportPage() {
           </div>
           <div>
             <h1 className="text-2xl font-bold text-slate-800">Daily Report</h1>
-            <p className="text-slate-500 text-sm mt-0.5">Detailed bill breakdown for any day.</p>
+            <p className="text-slate-500 text-sm mt-0.5">Udhaar bills are listed but only counted on the day they are paid.</p>
           </div>
         </div>
         <div className="flex items-center gap-2">
@@ -136,6 +151,7 @@ export default function DailyReportPage() {
           <div key={c.label} className="bg-white rounded-2xl shadow-sm border border-slate-200 p-5">
             <p className="text-sm font-medium text-slate-400">{c.label}</p>
             <p className={`text-2xl font-black leading-tight mt-1 ${c.color}`}>{c.value}</p>
+            {c.sub && <p className="text-xs text-slate-400 mt-1">{c.sub}</p>}
           </div>
         ))}
       </div>
@@ -169,17 +185,18 @@ export default function DailyReportPage() {
                   <tr
                     key={b.id}
                     onClick={() => openBillDetail(b.id)}
-                    className="border-b border-slate-100 hover:bg-blue-50 text-sm cursor-pointer transition-colors"
+                    className={`border-b border-slate-100 hover:bg-blue-50 text-sm cursor-pointer transition-colors ${b.counted ? '' : 'bg-orange-50/40'}`}
                   >
                     <td className="px-5 py-3 font-semibold text-blue-600">{b.bill_number}</td>
                     <td className="px-5 py-3 text-slate-500">{parseServerDate(b.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</td>
                     <td className="px-5 py-3 text-slate-700">{b.customer_name}</td>
                     <td className="px-5 py-3 text-center text-slate-500">{b.item_count}</td>
-                    <td className="px-5 py-3 text-right font-bold text-slate-800">{formatCurrency(b.total)}</td>
-                    <td className="px-5 py-3 text-right text-slate-500">{formatCurrency(b.cost)}</td>
-                    <td className={`px-5 py-3 text-right font-semibold ${b.profit >= 0 ? 'text-green-600' : 'text-red-600'}`}>{formatCurrency(b.profit)}</td>
+                    <td className={`px-5 py-3 text-right font-bold ${b.counted ? 'text-slate-800' : 'text-slate-400'}`}>{formatCurrency(b.total)}</td>
+                    <td className="px-5 py-3 text-right text-slate-500">{b.counted ? formatCurrency(b.cost) : '—'}</td>
+                    <td className={`px-5 py-3 text-right font-semibold ${b.profit >= 0 ? 'text-green-600' : 'text-red-600'}`}>{b.counted ? formatCurrency(b.profit) : '—'}</td>
                     <td className="px-5 py-3">
                       <span className={`text-xs font-bold px-2 py-0.5 rounded-md ${b.payment_type === 'CASH' ? 'bg-green-100 text-green-700' : b.payment_type === 'CARD' ? 'bg-blue-100 text-blue-700' : 'bg-orange-100 text-orange-700'}`}>{b.payment_type}</span>
+                      {!b.counted && <span className="block text-[10px] text-orange-600 mt-0.5">counted when paid</span>}
                     </td>
                   </tr>
                 ))
@@ -187,6 +204,30 @@ export default function DailyReportPage() {
             </tbody>
           </table>
         </div>
+      </div>
+
+      <div className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
+        <div className="px-6 py-4 border-b border-slate-200 flex items-center gap-2">
+          <HandCoins size={16} className="text-slate-400" />
+          <h2 className="font-bold text-slate-700">Udhaar received on {prettyDate}</h2>
+        </div>
+        {!data || data.udhaarPayments.length === 0 ? (
+          <p className="text-center py-6 text-slate-400 text-sm">No udhaar payments received.</p>
+        ) : (
+          <table className="w-full">
+            <tbody>
+              {data.udhaarPayments.map((p) => (
+                <tr key={p.id} className="border-b border-slate-100 text-sm">
+                  <td className="px-5 py-3 text-slate-500 w-28">{parseServerDate(p.date).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</td>
+                  <td className="px-5 py-3 font-semibold text-slate-800">{p.customer_name}</td>
+                  <td className="px-5 py-3 text-slate-500">{p.notes || '—'}</td>
+                  <td className="px-5 py-3"><span className={`text-xs font-bold px-2 py-0.5 rounded-md ${p.method === 'CARD' ? 'bg-blue-100 text-blue-700' : 'bg-green-100 text-green-700'}`}>{p.method}</span></td>
+                  <td className="px-5 py-3 text-right font-bold text-emerald-600">{formatCurrency(p.amount)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
       </div>
 
       {/* Bill detail modal */}
