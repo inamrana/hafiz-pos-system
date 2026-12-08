@@ -246,25 +246,34 @@ export async function sendReport(kind: ReportKind, period: string, force = false
   }
 }
 
-const DAILY_HOUR = Number(process.env.REPORT_DAILY_HOUR ?? 23);
+/** Shop-time "HH:MM" after which today's daily report goes out. Default 11:59 PM. */
+const DAILY_TIME = (() => {
+  const m = /^(\d{1,2}):(\d{2})$/.exec(process.env.REPORT_DAILY_TIME ?? '23:59');
+  return m ? Number(m[1]) * 60 + Number(m[2]) : 23 * 60 + 59;
+})();
 
-function shopHour(): number {
-  return Number(new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Karachi', hour: '2-digit', hour12: false }).format(new Date())) % 24;
+function shopMinutes(): number {
+  const parts = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Karachi', hour: '2-digit', minute: '2-digit', hour12: false }).formatToParts(new Date());
+  const get = (t: string) => Number(parts.find((p) => p.type === t)?.value ?? 0);
+  return (get('hour') % 24) * 60 + get('minute');
 }
 
-/** Reports due now (shop time): yesterday's daily if missed, today's after DAILY_HOUR, and last month's monthly. */
-export function dueReports(): { kind: ReportKind; period: string }[] {
+/**
+ * Reports due now (shop time): yesterday's daily if missed, today's once it is
+ * DAILY_TIME (or when `todayNow` is set — the nightly cron), and last month's monthly.
+ */
+export function dueReports(todayNow = false): { kind: ReportKind; period: string }[] {
   const today = shopToday();
   const due: { kind: ReportKind; period: string }[] = [{ kind: 'daily', period: addDays(today, -1) }];
-  if (shopHour() >= DAILY_HOUR) due.push({ kind: 'daily', period: today });
+  if (todayNow || shopMinutes() >= DAILY_TIME) due.push({ kind: 'daily', period: today });
   const { year, month } = shopNowParts();
   due.push({ kind: 'monthly', period: prevMonth(`${year}-${String(month).padStart(2, '0')}`) });
   return due;
 }
 
-export async function runDueReports(): Promise<SendResult[]> {
+export async function runDueReports(todayNow = false): Promise<SendResult[]> {
   const results: SendResult[] = [];
-  for (const { kind, period } of dueReports()) {
+  for (const { kind, period } of dueReports(todayNow)) {
     try {
       results.push(await sendReport(kind, period));
     } catch (e) {

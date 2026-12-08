@@ -6,8 +6,8 @@ declare global {
 }
 
 /**
- * Every 10 minutes, sends whatever report is due and not yet sent: today's daily
- * after 11 PM shop time, yesterday's if it was missed (PC was off), and last month's.
+ * Every minute, sends whatever report is due and not yet sent: today's daily
+ * at 11:59 PM shop time (REPORT_DAILY_TIME), yesterday's if it was missed (PC was off), and last month's.
  */
 export function startReportScheduler() {
   if (global.__reportSchedulerStarted) return;
@@ -29,5 +29,5 @@ export function startReportScheduler() {
     }
   };
   setTimeout(tick, 60_000);
-  setInterval(tick, 10 * 60_000);
+  setInterval(tick, 60_000);
 }

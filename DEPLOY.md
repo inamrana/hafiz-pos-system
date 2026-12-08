@@ -180,8 +180,8 @@ in for a year; the **Lock** button (top right) signs that device out. Changing
 
 ## Daily & monthly reports (email, optional WhatsApp)
 
-Recipients are set in **Settings → Automatic Reports**. The daily report goes out around
-11 PM Pakistan time, the monthly report (previous month) on the 1st; each is sent once.
+Recipients are set in **Settings → Automatic Reports**. The daily report goes out at
+11:59 PM Pakistan time, the monthly report (previous month) on the 1st; each is sent once.
 **Send today's report now** sends one on demand.
 
 Environment variables:
@@ -192,10 +192,12 @@ Environment variables:
 | `SMTP_PASS` | a Gmail **App password** (Google Account → Security → 2-Step Verification → App passwords) |
 | `CRON_SECRET` | any long random text — Vercel's cron uses it to call `/api/cron/reports` |
 | `SMTP_HOST` / `SMTP_PORT` / `SMTP_FROM` | optional; default `smtp.gmail.com` / `465` / `SMTP_USER` |
-| `REPORT_DAILY_HOUR` | optional; default `23` |
+| `REPORT_DAILY_TIME` | optional; shop time `HH:MM`, default `23:59` (self-hosted app) |
 
-On Vercel, `vercel.json` schedules the cron at 23:05 and 09:00 Pakistan time (the
-morning run catches anything missed). The desktop/self-hosted app sends reports itself
+On Vercel, `vercel.json` schedules the cron at 23:59 and 09:00 Pakistan time (the
+morning run catches anything missed). On Vercel's free Hobby plan a cron may run at any
+minute within its hour, so the nightly report can arrive between 11:00 and 11:59 PM;
+sales made after it was sent are still in the next morning's dashboard and reports. The desktop/self-hosted app sends reports itself
 while running (`DISABLE_REPORT_SCHEDULER=1` turns that off).
 
 WhatsApp (optional, free via CallMeBot, for your own numbers): activate each number as
