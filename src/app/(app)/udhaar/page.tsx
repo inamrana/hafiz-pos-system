@@ -1,11 +1,32 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { Search, Plus, X, ChevronDown, ChevronUp, Trash2 } from 'lucide-react';
+import { Search, X, ChevronDown, ChevronUp, Trash2, Copy, Check, MessageCircle } from 'lucide-react';
 import { formatCurrency, parseServerDate } from '@/lib/utils';
 
 interface LedgerEntry { amount: number; type: string; date: string; notes: string; method?: string; }
 interface Customer { id: number; name: string; phone: string; balance: number; ledger: LedgerEntry[]; }
+
+/** 03XX-XXXXXXX / +92… → 923XXXXXXXXX for a wa.me link, or '' if it isn't a usable number. */
+function waNumber(phone: string): string {
+  let d = (phone || '').replace(/\D/g, '');
+  if (d.startsWith('0092')) d = d.slice(2);
+  else if (d.startsWith('0')) d = '92' + d.slice(1);
+  else if (d.length === 10 && d.startsWith('3')) d = '92' + d;
+  return d.length >= 11 ? d : '';
+}
+
+function reminderText(c: Customer, shopName: string): string {
+  return [
+    `Assalam-o-Alaikum ${c.name},`,
+    ``,
+    `${shopName} mein aap ka udhaar ${formatCurrency(c.balance)} baqi hai.`,
+    `Meharbani farma kar jald az jald ada kar dein.`,
+    ``,
+    `Shukriya,`,
+    shopName,
+  ].join('\n');
+}
 
 export default function UdhaarPage() {
   const [customers, setCustomers] = useState<Customer[]>([]);
@@ -16,13 +37,31 @@ export default function UdhaarPage() {
   const [payNotes, setPayNotes] = useState('');
   const [payMethod, setPayMethod] = useState<'CASH' | 'CARD'>('CASH');
   const [processing, setProcessing] = useState(false);
+  const [shopName, setShopName] = useState('Hafiz Stationers');
+  const [copied, setCopied] = useState<number | null>(null);
 
   const load = async (q = '') => {
     const res = await fetch(`/api/customers?q=${q}`);
     setCustomers(await res.json());
   };
 
-  useEffect(() => { load(); }, []);
+  useEffect(() => {
+    load();
+    fetch('/api/settings').then((r) => r.json()).then((s) => { if (s?.shopName) setShopName(s.shopName); }).catch(() => {});
+  }, []);
+
+  const copyReminder = async (c: Customer) => {
+    const text = reminderText(c, shopName);
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      // Clipboard blocked (e.g. not https) — fall back to a selectable box.
+      window.prompt('Copy this message:', text);
+      return;
+    }
+    setCopied(c.id);
+    setTimeout(() => setCopied((id) => (id === c.id ? null : id)), 2000);
+  };
   useEffect(() => { const t = setTimeout(() => load(search), 250); return () => clearTimeout(t); }, [search]);
 
   const logPayment = async () => {
@@ -88,6 +127,21 @@ export default function UdhaarPage() {
                 <p className="text-xs text-slate-400">{c.balance > 0 ? 'Outstanding' : 'Settled'}</p>
               </div>
               <div className="flex gap-2 ml-2">
+                {c.balance > 0 && (
+                  <button onClick={() => copyReminder(c)} title="Copy reminder message" className={`p-1.5 rounded-lg transition-colors ${copied === c.id ? 'text-green-600 bg-green-50' : 'text-slate-400 hover:text-blue-600 hover:bg-blue-50'}`}>
+                    {copied === c.id ? <Check size={17} /> : <Copy size={17} />}
+                  </button>
+                )}
+                {c.balance > 0 && waNumber(c.phone) && (
+                  <a
+                    href={`https://wa.me/${waNumber(c.phone)}?text=${encodeURIComponent(reminderText(c, shopName))}`}
+                    target="_blank" rel="noopener noreferrer"
+                    title="Send reminder on WhatsApp"
+                    className="p-1.5 rounded-lg text-slate-400 hover:text-green-600 hover:bg-green-50 transition-colors"
+                  >
+                    <MessageCircle size={17} />
+                  </a>
+                )}
                 {c.balance > 0 && (
                   <button onClick={() => setPayModal(c)} className="bg-green-600 hover:bg-green-700 text-white text-sm px-3 py-1.5 rounded-lg font-semibold transition-colors">
                     + Pay

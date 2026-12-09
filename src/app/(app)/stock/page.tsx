@@ -20,6 +20,27 @@ interface Item {
   low_stock_threshold: number;
 }
 
+type SortKey = 'name' | 'name-desc' | 'qty-asc' | 'qty-desc' | 'category' | 'id';
+
+const SORTS: { key: SortKey; label: string }[] = [
+  { key: 'name', label: 'Name A → Z' },
+  { key: 'name-desc', label: 'Name Z → A' },
+  { key: 'qty-asc', label: 'Quantity low → high' },
+  { key: 'qty-desc', label: 'Quantity high → low' },
+  { key: 'category', label: 'Category, then name' },
+  { key: 'id', label: 'Newest first' },
+];
+
+const byName = (a: Item, b: Item) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base', numeric: true });
+const SORTERS: Record<SortKey, (a: Item, b: Item) => number> = {
+  name: byName,
+  'name-desc': (a, b) => byName(b, a),
+  'qty-asc': (a, b) => a.quantity - b.quantity || byName(a, b),
+  'qty-desc': (a, b) => b.quantity - a.quantity || byName(a, b),
+  category: (a, b) => a.category.localeCompare(b.category, undefined, { sensitivity: 'base' }) || byName(a, b),
+  id: (a, b) => b.id - a.id,
+};
+
 const emptyForm = {
   barcode: '', name: '', category: 'General', costPrice: '', salePrice: '', quantity: '',
   unit: 'Pcs', unitType: 'COUNT' as 'COUNT' | 'WEIGHT', lowStockThreshold: '5',
@@ -42,6 +63,10 @@ function StockPageClient() {
   const [notice, setNotice] = useState('');
   const [duplicates, setDuplicates] = useState<Item[][] | null>(null);
   const [merging, setMerging] = useState(false);
+  const [sortBy, setSortBy] = useState<SortKey>('name');
+  const [category, setCategory] = useState('');
+  const [minQty, setMinQty] = useState('');
+  const [maxQty, setMaxQty] = useState('');
 
   const load = async (q = '') => {
     const res = await fetch(`/api/items?q=${encodeURIComponent(q)}`);
@@ -53,7 +78,11 @@ function StockPageClient() {
     load();
   }, []);
   useEffect(() => { const t = setTimeout(() => load(search), 250); return () => clearTimeout(t); }, [search]);
-  useEffect(() => { setShowLowStockOnly(filterParam === 'low'); }, [filterParam]);
+  useEffect(() => {
+    setShowLowStockOnly(filterParam === 'low');
+    // Low-stock lists are for reordering — most urgent (lowest quantity) first.
+    if (filterParam === 'low') setSortBy('qty-asc');
+  }, [filterParam]);
 
   const openAdd = () => { setEditItem(null); setForm(emptyForm); setShowModal(true); };
   const openEdit = (item: Item) => {
@@ -141,13 +170,23 @@ Their sales history moves over and stock is added together (total ${total}).`)) 
     }
   };
 
-  const displayedItems = items.filter((i) => !showLowStockOnly || i.quantity <= i.low_stock_threshold);
-
-  // Printed low-stock lists are for reordering — lowest quantity first so the most
-  // urgent items are at the top of the page, not buried alphabetically.
-  const printItems = showLowStockOnly
-    ? [...displayedItems].sort((a, b) => a.quantity - b.quantity)
-    : displayedItems;
+  const categories = Array.from(new Set(items.map((i) => i.category))).sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }));
+  const min = minQty.trim() === '' ? null : Number(minQty);
+  const max = maxQty.trim() === '' ? null : Number(maxQty);
+  const filtersActive = showLowStockOnly || !!category || min !== null || max !== null;
+  const displayedItems = items
+    .filter((i) => !showLowStockOnly || i.quantity <= i.low_stock_threshold)
+    .filter((i) => !category || i.category === category)
+    .filter((i) => min === null || !Number.isFinite(min) || i.quantity >= min)
+    .filter((i) => max === null || !Number.isFinite(max) || i.quantity <= max)
+    .sort(SORTERS[sortBy]);
+  const printItems = displayedItems;
+  const clearFilters = () => { setShowLowStockOnly(false); setCategory(''); setMinQty(''); setMaxQty(''); };
+  const filterSummary = [
+    showLowStockOnly ? 'low stock' : '',
+    category ? `category ${category}` : '',
+    min !== null && max !== null ? `quantity ${min}–${max}` : min !== null ? `quantity ≥ ${min}` : max !== null ? `quantity ≤ ${max}` : '',
+  ].filter(Boolean).join(', ');
 
   const exportExcel = () => {
     const rows = items.map((i) => ({
@@ -271,7 +310,7 @@ Their sales history moves over and stock is added together (total ${total}).`)) 
       {/* Print-only stock/low-stock list */}
       <div className="print-only p-4">
         <h1 className="text-xl font-bold">{shop.shopName}</h1>
-        <p className="text-sm font-semibold mt-1">{showLowStockOnly ? 'Low Stock List' : 'Stock List'}{search.trim() ? ` — matching "${search.trim()}"` : ''}</p>
+        <p className="text-sm font-semibold mt-1">{showLowStockOnly ? 'Low Stock List' : 'Stock List'}{search.trim() ? ` — matching "${search.trim()}"` : ''}{filterSummary ? ` — ${filterSummary}` : ''} · sorted {SORTS.find((x) => x.key === sortBy)?.label}</p>
         <p className="text-xs text-slate-500" suppressHydrationWarning>{new Date().toLocaleString()} · {printItems.length} item{printItems.length !== 1 ? 's' : ''}</p>
         <table className="w-full mt-3 text-sm">
           <thead>
@@ -383,8 +422,40 @@ Their sales history moves over and stock is added together (total ${total}).`)) 
           </div>
           <div className="flex bg-slate-200/60 p-1 rounded-xl">
             <button onClick={() => setShowLowStockOnly(false)} className={`px-4 py-2 rounded-lg text-xs font-bold transition-all ${!showLowStockOnly ? 'bg-white text-slate-800 shadow-sm' : 'text-slate-500 hover:text-slate-800'}`}>All Items</button>
-            <button onClick={() => setShowLowStockOnly(true)} className={`px-4 py-2 rounded-lg text-xs font-bold transition-all ${showLowStockOnly ? 'bg-white text-slate-800 shadow-sm' : 'text-slate-500 hover:text-slate-800'}`}>Low Stock Only</button>
+            <button onClick={() => { setShowLowStockOnly(true); setSortBy('qty-asc'); }} className={`px-4 py-2 rounded-lg text-xs font-bold transition-all ${showLowStockOnly ? 'bg-white text-slate-800 shadow-sm' : 'text-slate-500 hover:text-slate-800'}`}>Low Stock Only</button>
           </div>
+        </div>
+
+        <div className="flex flex-wrap items-end gap-3 mb-4 bg-white border border-slate-200 rounded-2xl p-3">
+          <label className="text-xs font-semibold text-slate-500">
+            Sort by
+            <select value={sortBy} onChange={(e) => setSortBy(e.target.value as SortKey)} className="block mt-1 border border-slate-200 rounded-lg px-3 py-2 text-sm text-slate-800 bg-white focus:outline-none focus:ring-2 focus:ring-blue-500">
+              {SORTS.map((o) => <option key={o.key} value={o.key}>{o.label}</option>)}
+            </select>
+          </label>
+          <label className="text-xs font-semibold text-slate-500">
+            Category
+            <select value={category} onChange={(e) => setCategory(e.target.value)} className="block mt-1 border border-slate-200 rounded-lg px-3 py-2 text-sm text-slate-800 bg-white focus:outline-none focus:ring-2 focus:ring-blue-500">
+              <option value="">All categories</option>
+              {categories.map((c) => <option key={c} value={c}>{c}</option>)}
+            </select>
+          </label>
+          <div className="text-xs font-semibold text-slate-500">
+            Quantity from – to
+            <div className="flex items-center gap-1 mt-1">
+              <input type="number" value={minQty} onChange={(e) => setMinQty(e.target.value)} placeholder="Min" className="w-20 border border-slate-200 rounded-lg px-2 py-2 text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500" />
+              <span className="text-slate-400">–</span>
+              <input type="number" value={maxQty} onChange={(e) => setMaxQty(e.target.value)} placeholder="Max" className="w-20 border border-slate-200 rounded-lg px-2 py-2 text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500" />
+            </div>
+          </div>
+          {filtersActive && (
+            <button onClick={clearFilters} className="flex items-center gap-1 text-sm font-semibold text-slate-500 hover:text-red-600 px-2 py-2">
+              <X size={14} /> Clear filters
+            </button>
+          )}
+          <p className="ml-auto text-sm text-slate-500 self-center">
+            Showing <b className="text-slate-800">{displayedItems.length}</b> of {items.length} items
+          </p>
         </div>
 
         <div className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">

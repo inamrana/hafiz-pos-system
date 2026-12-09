@@ -1026,6 +1026,8 @@ export const reportsRepo = {
         total: t.totalSales,
         cost: t.totalCost,
         profit: t.netProfit,
+        cash: t.cashInHand,
+        card: t.cardTotal,
         udhaarGiven: t.udhaarGiven,
         udhaarReceived: t.udhaarReceived,
       });
@@ -1033,7 +1035,8 @@ export const reportsRepo = {
       key = new Date(Date.UTC(y, m, 1)).toISOString().slice(0, 7);
     }
     const all = sumTotals([...map.values()]);
-    return { rows, totals: { billCount: all.billCount, totalSales: all.totalSales, totalCost: all.totalCost, netProfit: all.netProfit, udhaarGiven: all.udhaarGiven, udhaarReceived: all.udhaarReceived } };
+    const thisMonth = today.slice(0, 7);
+    return { currentMonth: thisMonth, asOf: today, current: map.get(thisMonth) ?? emptyTotals(), rows, totals: { billCount: all.billCount, totalSales: all.totalSales, totalCost: all.totalCost, netProfit: all.netProfit, cashInHand: all.cashInHand, cardTotal: all.cardTotal, udhaarGiven: all.udhaarGiven, udhaarReceived: all.udhaarReceived } };
   },
 
   /** Sales/cost/profit grouped by year for the last `years` years (default 5), oldest first. */

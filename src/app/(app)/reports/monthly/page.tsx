@@ -12,11 +12,21 @@ interface MonthRow {
   total: number;
   cost: number;
   profit: number;
+  cash: number;
+  card: number;
+}
+
+interface MonthTotals {
+  billCount: number; totalSales: number; totalCost: number; netProfit: number;
+  cashInHand: number; cardTotal: number; udhaarGiven: number; udhaarReceived: number;
 }
 
 interface MonthlyData {
+  currentMonth: string;
+  asOf: string;
+  current: MonthTotals;
   rows: MonthRow[];
-  totals: { billCount: number; totalSales: number; totalCost: number; netProfit: number };
+  totals: { billCount: number; totalSales: number; totalCost: number; netProfit: number; cashInHand: number; cardTotal: number };
 }
 
 export default function MonthlyReportPage() {
@@ -28,14 +38,25 @@ export default function MonthlyReportPage() {
     fetch('/api/reports/monthly').then((r) => r.json()).then(setData);
   }, []);
 
-  const cards = data
+  const cur = data?.current;
+  const cards = cur
     ? [
-        { label: 'Total Bills', value: data.totals.billCount.toLocaleString(), color: 'text-slate-800' },
-        { label: 'Total Sales', value: formatCurrency(data.totals.totalSales), color: 'text-slate-800' },
-        { label: 'Total Cost', value: formatCurrency(data.totals.totalCost), color: 'text-slate-800' },
-        { label: 'Net Profit', value: formatCurrency(data.totals.netProfit), color: data.totals.netProfit >= 0 ? 'text-green-600' : 'text-red-600' },
+        { label: 'Total Sale', value: formatCurrency(cur.totalSales), color: 'text-slate-800' },
+        { label: 'Cost', value: formatCurrency(cur.totalCost), color: 'text-slate-800' },
+        { label: 'Profit', value: formatCurrency(cur.netProfit), color: cur.netProfit >= 0 ? 'text-green-600' : 'text-red-600' },
+        { label: 'Bills', value: cur.billCount.toLocaleString(), color: 'text-slate-800' },
+        { label: 'Cash', value: formatCurrency(cur.cashInHand), color: 'text-slate-800' },
+        { label: 'Card', value: formatCurrency(cur.cardTotal), color: 'text-slate-800' },
+        { label: 'Udhaar Given', value: formatCurrency(cur.udhaarGiven), color: 'text-orange-600' },
+        { label: 'Udhaar Received', value: formatCurrency(cur.udhaarReceived), color: 'text-green-600' },
       ]
     : [];
+  const monthName = data
+    ? new Date(`${data.currentMonth}-01T00:00:00Z`).toLocaleDateString('en-US', { month: 'long', year: 'numeric', timeZone: 'UTC' })
+    : '';
+  const asOfLabel = data
+    ? new Date(`${data.asOf}T00:00:00Z`).toLocaleDateString('en-US', { day: 'numeric', month: 'short', timeZone: 'UTC' })
+    : '';
 
   return (
     <div className="p-6 space-y-6">
@@ -51,7 +72,7 @@ export default function MonthlyReportPage() {
           </div>
           <div>
             <h1 className="text-2xl font-bold text-slate-800">Monthly Report</h1>
-            <p className="text-slate-500 text-sm mt-0.5">Last 12 months summary.</p>
+            <p className="text-slate-500 text-sm mt-0.5">This month at the top, the last 12 months below.</p>
           </div>
         </div>
         <button
@@ -62,17 +83,23 @@ export default function MonthlyReportPage() {
         </button>
       </div>
 
-      {/* 12-month combined totals — screen only. On print, the month-by-month table below
-          is the report; a collective figure up top would read as "one lump sum" instead
-          of a breakdown. */}
-      <div className="no-print grid grid-cols-2 xl:grid-cols-4 gap-4">
-        {cards.map((c) => (
-          <div key={c.label} className="bg-white rounded-2xl shadow-sm border border-slate-200 p-5">
-            <p className="text-sm font-medium text-slate-400">{c.label} <span className="font-normal text-slate-300">(12mo)</span></p>
-            <p className={`text-2xl font-black leading-tight mt-1 ${c.color}`}>{c.value}</p>
+      {/* This month so far — screen only. The 12-month total is in the table footer. */}
+      {data && (
+        <div className="no-print">
+          <h2 className="font-bold text-slate-700 mb-3">
+            This month: {monthName} <span className="font-normal text-slate-400 text-sm">(1st to {asOfLabel})</span>
+          </h2>
+          <div className="grid grid-cols-2 xl:grid-cols-4 gap-4">
+            {cards.map((c) => (
+              <div key={c.label} className="bg-white rounded-2xl shadow-sm border border-slate-200 p-5">
+                <p className="text-sm font-medium text-slate-400">{c.label}</p>
+                <p className={`text-2xl font-black leading-tight mt-1 ${c.color}`}>{c.value}</p>
+              </div>
+            ))}
           </div>
-        ))}
-      </div>
+          <p className="text-xs text-slate-400 mt-2">Udhaar counts in Total Sale when it is paid, not on the day it is given.</p>
+        </div>
+      )}
 
       {/* Chart (screen) */}
       <div className="no-print bg-white rounded-2xl shadow-sm border border-slate-200 p-6">
@@ -107,6 +134,8 @@ export default function MonthlyReportPage() {
                 <th className="px-5 py-3 text-right">Sales</th>
                 <th className="px-5 py-3 text-right">Cost</th>
                 <th className="px-5 py-3 text-right">Profit</th>
+                <th className="px-5 py-3 text-right">Cash</th>
+                <th className="px-5 py-3 text-right">Card</th>
               </tr>
             </thead>
             <tbody>
@@ -117,6 +146,8 @@ export default function MonthlyReportPage() {
                   <td className="px-5 py-3 text-right font-bold text-slate-800">{formatCurrency(r.total)}</td>
                   <td className="px-5 py-3 text-right text-slate-500">{formatCurrency(r.cost)}</td>
                   <td className={`px-5 py-3 text-right font-semibold ${r.profit >= 0 ? 'text-green-600' : 'text-red-600'}`}>{formatCurrency(r.profit)}</td>
+                  <td className="px-5 py-3 text-right text-slate-700">{formatCurrency(r.cash)}</td>
+                  <td className="px-5 py-3 text-right text-slate-700">{formatCurrency(r.card)}</td>
                 </tr>
               ))}
             </tbody>
@@ -128,6 +159,8 @@ export default function MonthlyReportPage() {
                   <td className="px-5 py-3 text-right">{formatCurrency(data.totals.totalSales)}</td>
                   <td className="px-5 py-3 text-right">{formatCurrency(data.totals.totalCost)}</td>
                   <td className={`px-5 py-3 text-right ${data.totals.netProfit >= 0 ? 'text-green-600' : 'text-red-600'}`}>{formatCurrency(data.totals.netProfit)}</td>
+                  <td className="px-5 py-3 text-right">{formatCurrency(data.totals.cashInHand)}</td>
+                  <td className="px-5 py-3 text-right">{formatCurrency(data.totals.cardTotal)}</td>
                 </tr>
               </tfoot>
             )}
