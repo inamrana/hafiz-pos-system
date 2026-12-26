@@ -3,7 +3,8 @@
 A single-user point-of-sale app for one shop — billing, stock/inventory with
 batches & expiry tracking, purchases, suppliers with a payables ledger,
 customers with an udhaar (credit) ledger, returns, and daily/monthly/yearly
-reports. No login, no signup, no multi-tenancy — it's just for you.
+reports. A shared shop password can protect normal billing; a separate owner password
+protects restricted operations. No signup or multi-tenancy.
 
 Runs as:
 - a local Next.js dev/prod server,

@@ -202,7 +202,20 @@ CREATE INDEX IF NOT EXISTS idx_customer_ledger_date ON customer_ledger(date);
  * cold start costs ONE small query once the database is up to date — instead of
  * re-running every CREATE/ALTER statement on every serverless cold start.
  */
-const SCHEMA_VERSION = 3;
+const SCHEMA_VERSION = 4;
+
+// Separate additive migration: existing v3 shops do not need any data backfill.
+const NET_ADJUSTMENTS_SQL = `
+CREATE TABLE IF NOT EXISTS monthly_net_adjustments (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  month TEXT NOT NULL,
+  delta_paisa INTEGER NOT NULL,
+  expected_paisa INTEGER NOT NULL,
+  actual_paisa INTEGER NOT NULL,
+  reason TEXT NOT NULL,
+  client_ref TEXT NOT NULL UNIQUE,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+)`;
 
 declare global {
   // eslint-disable-next-line no-var
@@ -288,7 +301,7 @@ async function migrate(client: Client) {
       "INSERT OR IGNORE INTO settings (key, value) VALUES ('history_started', datetime('now'))",
       {
         sql: "INSERT INTO settings (key, value) VALUES ('schema_version', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-        args: [String(SCHEMA_VERSION)],
+        args: ['3'],
       },
     ],
     'write'
@@ -300,7 +313,18 @@ export function ready(): Promise<void> {
   if (!global.__libsqlReady) {
     global.__libsqlReady = (async () => {
       const client = getRawClient();
-      if ((await currentSchemaVersion(client)) < SCHEMA_VERSION) await migrate(client);
+      const version = await currentSchemaVersion(client);
+      if (version < 3) await migrate(client);
+      if (version < SCHEMA_VERSION) {
+        await client.batch([
+          NET_ADJUSTMENTS_SQL,
+          'CREATE INDEX IF NOT EXISTS idx_monthly_net_adjustments_month ON monthly_net_adjustments(month, id)',
+          {
+            sql: "INSERT INTO settings (key, value) VALUES ('schema_version', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            args: [String(SCHEMA_VERSION)],
+          },
+        ], 'write');
+      }
     })().catch((e) => {
       // Don't cache a failed migration forever — let the next request retry.
       global.__libsqlReady = undefined;

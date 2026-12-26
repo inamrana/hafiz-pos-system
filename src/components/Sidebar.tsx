@@ -24,6 +24,9 @@ import {
   SlidersHorizontal,
   Wallet,
   History,
+  Lock,
+  Calculator,
+  Send,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
@@ -32,10 +35,11 @@ const mainItems = [
   { href: '/billing', label: 'Billing', icon: ShoppingCart },
   { href: '/sold-today', label: 'Sold Today', icon: PackageCheck },
   { href: '/stock', label: 'Stock', icon: Package },
-  { href: '/stock/manage', label: 'Manage Stock', icon: SlidersHorizontal },
+  { href: '/stock/manage', label: 'Manage Stock', icon: SlidersHorizontal, owner: true },
   { href: '/stock?filter=low', label: 'Low Stock', icon: AlertTriangle },
   { href: '/purchases', label: 'Purchases', icon: Truck },
-  { href: '/expenses', label: 'Expenses', icon: Wallet },
+  { href: '/expenses', label: 'Expenses', icon: Wallet, owner: true },
+  { href: '/net-total', label: 'Net Total', icon: Calculator, owner: true },
   { href: '/suppliers', label: 'Suppliers', icon: Building2 },
   { href: '/udhaar', label: 'Udhaar Khaata', icon: BookOpen },
   { href: '/reports', label: 'Bills', icon: Receipt },
@@ -47,11 +51,12 @@ const reportItems = [
   { href: '/reports/yearly', label: 'Yearly Report', icon: TrendingUp },
   { href: '/reports/inventory', label: 'Inventory Report', icon: Boxes },
   { href: '/reports/products', label: 'Product Report', icon: BarChart3 },
-  { href: '/activity', label: 'Activity Log', icon: History },
+  { href: '/activity', label: 'Activity Log', icon: History, owner: true },
 ];
 
 const bottomItems = [
-  { href: '/settings', label: 'Settings', icon: SettingsIcon },
+  { href: '/send-report', label: 'Send Report', icon: Send },
+  { href: '/settings', label: 'Settings', icon: SettingsIcon, owner: true },
 ];
 
 const STORAGE_KEY = 'hp_sidebar_expanded';
@@ -86,11 +91,12 @@ export default function Sidebar({ shopName }: { shopName: string }) {
   const isActive = (href: string) =>
     currentUrl ? currentUrl === href || (pathname === href && !currentUrl.includes('filter=')) : pathname === href;
 
-  const renderLink = ({ href, label, icon: Icon }: { href: string; label: string; icon: typeof LayoutDashboard }) => (
+  const renderLink = ({ href, label, icon: Icon, owner }: { href: string; label: string; icon: typeof LayoutDashboard; owner?: boolean }) => (
     <Link
       key={href}
       href={href}
-      title={expanded ? undefined : label}
+      prefetch={owner ? false : undefined}
+      title={owner ? label + ' (owner only)' : expanded ? undefined : label}
       className={cn(
         'flex items-center gap-3 px-3.5 py-3 rounded-lg text-sm font-medium transition-all',
         !expanded && 'justify-center px-0',
@@ -100,7 +106,8 @@ export default function Sidebar({ shopName }: { shopName: string }) {
       )}
     >
       <Icon size={18} className="flex-shrink-0" />
-      {expanded && <span className="truncate">{label}</span>}
+      {expanded && <span className="truncate flex-1">{label}</span>}
+      {expanded && owner && <Lock size={12} className="flex-shrink-0 opacity-60" />}
     </Link>
   );
 

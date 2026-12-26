@@ -1,10 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { expensesRepo, EXPENSE_CATEGORIES } from '@/lib/repo';
-import { withAuth } from '@/lib/api-auth';
+import { withAdminAuth } from '@/lib/api-auth';
 import { shopToday } from '@/lib/utils';
 
 export async function GET(req: NextRequest) {
-  return withAuth(req, async () => {
+  return withAdminAuth(req, async () => {
     const today = shopToday();
     const from = req.nextUrl.searchParams.get('from') || today;
     const to = req.nextUrl.searchParams.get('to') || today;
@@ -13,7 +13,7 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
-  return withAuth(req, async () => {
+  return withAdminAuth(req, async () => {
     const body = await req.json();
     const amount = Number(body.amount);
     if (!Number.isFinite(amount) || amount <= 0) return NextResponse.json({ error: 'Enter an amount' }, { status: 400 });
@@ -29,7 +29,7 @@ export async function POST(req: NextRequest) {
 }
 
 export async function DELETE(req: NextRequest) {
-  return withAuth(req, async () => {
+  return withAdminAuth(req, async () => {
     await expensesRepo.remove(Number(req.nextUrl.searchParams.get('id')));
     return NextResponse.json({ success: true });
   });

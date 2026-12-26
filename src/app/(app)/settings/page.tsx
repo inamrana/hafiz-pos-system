@@ -21,7 +21,7 @@ export default function SettingsPage() {
   const [sendMsg, setSendMsg] = useState<{ ok: boolean; text: string } | null>(null);
 
   useEffect(() => {
-    fetch('/api/settings').then((r) => r.json()).then(setValues);
+    fetch('/api/settings?owner=1', { cache: 'no-store' }).then((r) => r.json()).then(setValues);
   }, []);
 
   const save = async () => {
@@ -47,11 +47,12 @@ export default function SettingsPage() {
     setSendMsg(null);
     try {
       // Save the recipients first so the report goes to what's typed in now.
-      await fetch('/api/settings', {
+      const saveRecipients = await fetch('/api/settings', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ reportEmails: values.reportEmails || '', whatsappRecipients: values.whatsappRecipients || '' }),
       });
+      if (!saveRecipients.ok) { setSendMsg({ ok: false, text: 'Recipients could not be saved. Unlock owner controls and try again.' }); return; }
       const res = await fetch('/api/reports/send', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ kind }) });
       const r = await res.json();
       if (r.status === 'no-recipients') {

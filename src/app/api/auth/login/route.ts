@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { OWNER_COOKIE } from '@/lib/owner-lock';
 import { LOCK_COOKIE, LOCK_COOKIE_OPTIONS, lockPassword, passwordMatches, unlockToken } from '@/lib/lock';
 
 export async function POST(req: NextRequest) {
@@ -12,5 +13,6 @@ export async function POST(req: NextRequest) {
   }
   const res = NextResponse.json({ ok: true });
   res.cookies.set(LOCK_COOKIE, unlockToken(configured), LOCK_COOKIE_OPTIONS);
+  res.cookies.set(OWNER_COOKIE, '', { path: '/', maxAge: 0 });
   return res;
 }

@@ -1,8 +1,7 @@
 # Deploying Hafiz Stationers POS
 
-This is a **single-user, single-shop** app — no signup, no login, no shop
-codes. Whoever can reach the URL (or run the desktop app) has full access, so
-treat the deployment URL as private. Data access goes through
+This is a **single-shop** app — no signup or shop codes. Configure the shop
+password and separate owner password before exposing the deployment. Data access goes through
 [`@libsql/client`](https://github.com/tursodatabase/libsql-client-ts), which
 works two ways:
 
@@ -50,9 +49,8 @@ That's it — no volumes, no Dockerfile, no server to patch. Turso's free tier
 has real limits (storage, row reads/writes per month); check their current
 pricing page before relying on it long-term.
 
-Since there's no login, consider restricting who can reach the URL — e.g.
-Vercel's password-protection feature (paid plans) or simply not sharing the
-link.
+Set the shop and owner passwords described below. A private URL alone does
+not protect shop data.
 
 ---
 
@@ -145,7 +143,7 @@ your-domain.com {
 | `PORT` | No | `3000` | Port the Node server listens on. |
 | `NODE_ENV` | Recommended | — | Set to `production` for deployments. |
 
-No secrets or session signing are required — there's no login.
+Set `APP_PASSWORD` for shop access and `OWNER_PASSWORD` for restricted operations.
 
 ---
 
@@ -209,3 +207,55 @@ line `03001234567:APIKEY` per number in Settings.
 Udhaar bills are listed in reports but only counted as sale on the day the customer
 pays (cash or card, chosen when logging the payment); the cost of those goods is counted
 with the payment too. Older udhaar payments recorded before this change count as cash.
+
+## Owner-only controls (v4)
+
+The existing `APP_PASSWORD` continues to unlock the shop for normal billing. Set a
+**different**, strong secret as `OWNER_PASSWORD` in the Vercel project's production
+environment. Never put it into source code, a NEXT_PUBLIC variable, or a shared
+shopkeeper account. Owner access fails closed if this secret is missing.
+
+The owner unlock lasts 15 minutes. Owner-only features: Manage Stock, item
+creation/edit/import/delete/adjustment/merge, item history, Activity Log, Expenses,
+Net Total, and Settings. Regular stock lookup, billing, purchases and existing
+reports remain accessible to the shopkeeper. The separate **Send Report** page can
+only send to already-configured recipients and cannot change or read their addresses.
+
+Optional: set `OWNER_REPORT_EMAIL` to the owner's email address to include it in
+the existing report recipient list (without replacing previously configured recipients).
+The existing SMTP configuration and scheduler are unchanged.
+
+### Safe release procedure
+
+1. Verify that Vercel's production branch is `main` (the single-shop app). Do not
+   merge into the unrelated multi-tenant `master` branch.
+2. Obtain a verified Turso backup or restore point before production deployment.
+   Keep the existing `TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN` unchanged.
+3. Preview and test on a **separate test database** using synthetic data. Check that
+   the Preview environment is not using production Turso credentials or notification
+   recipients. Disable report scheduling for non-production/self-hosted tests.
+4. Set `OWNER_PASSWORD` and, if desired, `OWNER_REPORT_EMAIL` in production before
+   releasing. Verify the existing `APP_PASSWORD` is also configured for the shop.
+5. Deploy the reviewed code. Schema v4 creates only `monthly_net_adjustments` and
+   its index and updates the schema version on a v3 database. It does not rewrite
+   existing sales, purchases, customers, stock, settings, or expense rows.
+6. Verify owner lock, cashier billing and report page using read-only checks first.
+   If a real billing test is required, use a test environment, not fictitious sales
+   in production. The prior build can be restored without removing the new table.
+   Do not drop the adjustment table; it contains the new correction history.
+
+### Monthly Net Total
+
+Net Total uses Pakistan-local calendar months and cash-flow timing: cash/card
+sales and real udhaar repayments, minus actual cash refunds, cash stock purchases,
+supplier repayments and separately entered expenses. Credit purchases are shown
+but not deducted until payment. This is not accounting profit or an automatic bank
+balance; it excludes an opening balance unless that is explicitly reconciled.
+
+Reconcile by entering the actual amount and a reason. Only the signed difference
+is appended to the new ledger, retaining the prior calculated amount and actual
+amount. Existing transactions are never edited. Future transactions still change
+the net total. Corrections are month-specific and can be corrected again with a
+new, auditable adjustment.
+
+Run the synthetic regression suite with `npm run build && npm run test:owner`.

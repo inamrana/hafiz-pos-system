@@ -233,7 +233,7 @@ export interface SendResult {
 /** Sends one report. Without `force`, a report already sent for that period is skipped. */
 export async function sendReport(kind: ReportKind, period: string, force = false): Promise<SendResult> {
   const settings = await settingsRepo.getAll();
-  const emails = splitList(settings.reportEmails);
+  const emails = [...new Set([...splitList(settings.reportEmails), ...splitList(process.env.OWNER_REPORT_EMAIL)].map((e) => e.toLowerCase()))];
   const wa = splitList(settings.whatsappRecipients);
   const base: SendResult = { kind, period, status: 'sent', emailed: [], whatsapp: 0, errors: [] };
   if (!emails.length && !wa.length) return { ...base, status: 'no-recipients' };

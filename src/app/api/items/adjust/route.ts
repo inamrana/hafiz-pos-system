@@ -1,10 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { itemsRepo } from '@/lib/repo';
-import { withAuth } from '@/lib/api-auth';
+import { withAdminAuth } from '@/lib/api-auth';
 
 /** Manual stock correction — add, remove, or set to a counted quantity, with a reason. */
 export async function POST(req: NextRequest) {
-  return withAuth(req, async () => {
+  return withAdminAuth(req, async () => {
     const body = await req.json();
     const mode = ['ADD', 'REMOVE', 'SET'].includes(body.mode) ? body.mode : null;
     if (!mode) return NextResponse.json({ error: 'Choose add, remove or set' }, { status: 400 });

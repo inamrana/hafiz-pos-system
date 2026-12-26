@@ -1,7 +1,7 @@
 // ── ITEMS API ─────────────────────────────────────────────────────────────────
 import { NextRequest, NextResponse } from 'next/server';
 import { itemsRepo, DuplicateItemError } from '@/lib/repo';
-import { withAuth } from '@/lib/api-auth';
+import { withAuth, withAdminAuth } from '@/lib/api-auth';
 
 function errorResponse(e: unknown, fallback: string) {
   if (e instanceof DuplicateItemError) {
@@ -21,10 +21,10 @@ export async function GET(req: NextRequest) {
       const item = await itemsRepo.getByBarcode(barcode);
       return NextResponse.json(item || null);
     }
-    if (params.get('duplicates')) return NextResponse.json(await itemsRepo.duplicates());
+    if (params.get('duplicates')) return withAdminAuth(req, async () => NextResponse.json(await itemsRepo.duplicates()));
     const id = params.get('id');
     if (id) {
-      if (params.get('history')) return NextResponse.json(await itemsRepo.history(Number(id)));
+      if (params.get('history')) return withAdminAuth(req, async () => NextResponse.json(await itemsRepo.history(Number(id))));
       return NextResponse.json((await itemsRepo.getById(Number(id))) || null);
     }
     return NextResponse.json(await itemsRepo.search(params.get('q') || ''));
@@ -32,7 +32,7 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
-  return withAuth(req, async () => {
+  return withAdminAuth(req, async () => {
     const body = await req.json();
     if (!body.name?.trim()) return NextResponse.json({ error: 'Name is required' }, { status: 400 });
     try {
@@ -46,7 +46,7 @@ export async function POST(req: NextRequest) {
 
 /** Edits item details. Quantity in the body is ignored — use /api/items/adjust for stock changes. */
 export async function PUT(req: NextRequest) {
-  return withAuth(req, async () => {
+  return withAdminAuth(req, async () => {
     const body = await req.json();
     const { id, _id, quantity: _quantity, _import, ...rest } = body;
     const itemId = Number(id ?? _id);
@@ -61,7 +61,7 @@ export async function PUT(req: NextRequest) {
 }
 
 export async function DELETE(req: NextRequest) {
-  return withAuth(req, async () => {
+  return withAdminAuth(req, async () => {
     const id = Number(req.nextUrl.searchParams.get('id'));
     try {
       return NextResponse.json({ success: true, ...(await itemsRepo.remove(id)) });

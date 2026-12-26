@@ -50,6 +50,7 @@ function StockPageClient() {
   const searchParams = useSearchParams();
   const filterParam = searchParams.get('filter');
 
+  const [owner, setOwner] = useState(false);
   const [items, setItems] = useState<Item[]>([]);
   const [search, setSearch] = useState('');
   const [showModal, setShowModal] = useState(false);
@@ -75,6 +76,7 @@ function StockPageClient() {
 
   useEffect(() => {
     fetch('/api/settings').then((r) => r.json()).then((s) => setShop({ shopName: s.shopName || 'Mart POS' }));
+    fetch('/api/auth/owner', { cache: 'no-store' }).then((r) => r.json()).then((s) => setOwner(!!s.expiresAt)).catch(() => setOwner(false));
     load();
   }, []);
   useEffect(() => { const t = setTimeout(() => load(search), 250); return () => clearTimeout(t); }, [search]);
@@ -346,25 +348,25 @@ Their sales history moves over and stock is added together (total ${total}).`)) 
           <p className="text-slate-500 text-sm mt-0.5">{items.length} items total</p>
         </div>
         <div className="flex flex-wrap gap-2">
-          <Link href="/stock/manage" className="flex items-center gap-2 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 px-4 py-2.5 rounded-xl font-semibold transition-colors">
+          <Link href="/stock/manage" prefetch={false} className="flex items-center gap-2 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 px-4 py-2.5 rounded-xl font-semibold transition-colors">
             <SlidersHorizontal size={16} /> Manage Stock
           </Link>
-          <button onClick={findDuplicates} className="flex items-center gap-2 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 px-4 py-2.5 rounded-xl font-semibold transition-colors">
+          {owner && <button onClick={findDuplicates} className="flex items-center gap-2 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 px-4 py-2.5 rounded-xl font-semibold transition-colors">
             <Copy size={16} /> Duplicates
-          </button>
+          </button>}
           <button onClick={() => window.print()} className="flex items-center gap-2 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 px-4 py-2.5 rounded-xl font-semibold transition-colors">
             <Printer size={16} /> Print
           </button>
           <button onClick={exportExcel} className="flex items-center gap-2 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 px-4 py-2.5 rounded-xl font-semibold transition-colors">
             <Download size={16} /> Export
           </button>
-          <label className="flex items-center gap-2 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 px-4 py-2.5 rounded-xl font-semibold transition-colors cursor-pointer">
+          {owner && <label className="flex items-center gap-2 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 px-4 py-2.5 rounded-xl font-semibold transition-colors cursor-pointer">
             <Upload size={16} /> Import
             <input type="file" accept=".xlsx,.xls,.csv" onChange={importExcel} className="hidden" />
-          </label>
-          <button onClick={openAdd} className="flex items-center gap-2 bg-blue-600 hover:bg-blue-700 text-white px-4 py-2.5 rounded-xl font-semibold transition-colors">
+          </label>}
+          {owner ? <button onClick={openAdd} className="flex items-center gap-2 bg-blue-600 hover:bg-blue-700 text-white px-4 py-2.5 rounded-xl font-semibold transition-colors">
             <Plus size={18} /> Add Item
-          </button>
+          </button> : <Link href="/owner-unlock?next=/stock" prefetch={false} className="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2.5 rounded-xl font-semibold">Unlock stock controls</Link>}
         </div>
       </div>
 
@@ -495,9 +497,9 @@ Their sales history moves over and stock is added together (total ${total}).`)) 
                     <td className="px-5 py-3.5 text-sm text-slate-500">{item.unit}{item.unit_type === 'WEIGHT' ? ' (wt)' : ''}</td>
                     <td className="px-5 py-3.5">
                       <div className="flex gap-2 justify-end">
-                        <Link href={`/stock/manage?id=${item.id}`} title="Manage stock & history" className="text-slate-400 hover:text-emerald-600 transition-colors"><SlidersHorizontal size={15} /></Link>
-                        <button onClick={() => openEdit(item)} title="Edit details" className="text-slate-400 hover:text-blue-600 transition-colors"><Edit2 size={15} /></button>
-                        <button onClick={() => del(item)} title="Delete" className="text-slate-400 hover:text-red-600 transition-colors"><Trash2 size={15} /></button>
+                        <Link href={`/stock/manage?id=${item.id}`} prefetch={false} title="Manage stock & history" className="text-slate-400 hover:text-emerald-600 transition-colors"><SlidersHorizontal size={15} /></Link>
+                        {owner && <button onClick={() => openEdit(item)} title="Edit details" className="text-slate-400 hover:text-blue-600 transition-colors"><Edit2 size={15} /></button>}
+                        {owner && <button onClick={() => del(item)} title="Delete" className="text-slate-400 hover:text-red-600 transition-colors"><Trash2 size={15} /></button>}
                       </div>
                     </td>
                   </tr>
