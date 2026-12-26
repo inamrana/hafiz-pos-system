@@ -68,9 +68,10 @@ test('v3 migration, owner authorization, monthly cash flow, reconciliation, and 
     statement("INSERT INTO customer_ledger (customer_id,amount,type,date,method) VALUES (1,200,'PAYMENT',?,'CARD')",start),
     statement("INSERT INTO customer_ledger (customer_id,amount,type,bill_id,date) VALUES (1,70,'PAYMENT',4,?)",start),
     statement("INSERT INTO returns (return_number,bill_id,refund_amount,refund_method,created_at) VALUES ('RET1',2,500,'CASH',?),('RET2',3,100,'CASH',?),('RET3',4,30,'CASH',?),('RET4',4,70,'UDHAAR_ADJUST',?)",start,start,start,start),
-    statement("INSERT INTO purchases (id,purchase_number,supplier_id,payment_type,total,created_at) VALUES (1,'PO1',1,'CASH',350,?),(2,'PO2',1,'CREDIT',400,?),(3,'POOLD',1,'CREDIT',600,?)",start,start,old),
-    statement("INSERT INTO supplier_ledger (supplier_id,amount,type,date) VALUES (1,100,'PAYMENT',?)",start),
-    statement("INSERT INTO expenses (category,amount,payment_method,expense_date) VALUES ('Electricity',50,'CASH',?),('Rent',20,'CARD',?)",month+'-01',month+'-01'),
+    statement("INSERT INTO purchases (id,purchase_number,supplier_id,supplier_name,payment_type,total,created_at,notes) VALUES (1,'PO1',1,'Synthetic supplier','CASH',350,?,'School supplies'),(2,'PO2',1,'Synthetic supplier','CREDIT',400,?,'On account'),(3,'POOLD',1,'Synthetic supplier','CREDIT',600,?,'Prior credit')",start,start,old),
+    "INSERT INTO purchase_items (purchase_id,item_id,name,quantity,cost_price,total) VALUES (1,1,'Synthetic notebooks',5,70,350),(2,1,'Synthetic pencils',20,20,400)",
+    statement("INSERT INTO supplier_ledger (supplier_id,amount,type,date,notes) VALUES (1,100,'PAYMENT',?,'Partial invoice payment')",start),
+    statement("INSERT INTO expenses (category,description,amount,payment_method,expense_date) VALUES ('Electricity','Shop power bill',50,'CASH',?),('Rent','Basement rent',20,'CARD',?)",month+'-01',month+'-01'),
     "INSERT INTO activity_log (action,item_id,item_name,reason,details) VALUES ('ADJUST',1,'Test pen','test','test activity')",
     "INSERT INTO report_runs (kind,period) VALUES ('daily','2025-01-01')",
   ], 'write');
@@ -161,17 +162,29 @@ test('v3 migration, owner authorization, monthly cash flow, reconciliation, and 
 
   const getNet=async (m=month)=> (await (await request('/api/net-total?month='+m,{cookie:owner})).json());
   const initial=await getNet();
-  assert.deepEqual([initial.cashSales,initial.cardSales,initial.udhaarReceived,initial.cashRefunds,initial.totalSales,initial.cashPurchases,initial.creditPurchases,initial.supplierPayments,initial.expenses,initial.calculated,initial.netTotal],[1000,500,200,630,1070,350,400,100,70,550,550]);
+  assert.deepEqual([initial.cashSales,initial.cardSales,initial.udhaarReceived,initial.cashRefunds,initial.totalSales,initial.cashPurchases,initial.creditPurchases,initial.supplierPayments,initial.expenses,initial.openingBalance,initial.monthlyMovement,initial.calculated,initial.netTotal],[1000,500,200,630,1070,350,400,100,70,1000,550,1550,1550]);
   assert.equal((await getNet(prior)).netTotal,1000);
+  assert.equal((await getNet(prior)).openingBalance,0);
+  assert.equal((await getNet(previousMonth(prior))).netTotal,0);
+  assert.equal(initial.purchaseDetails.length,2);
+  assert.equal(initial.purchaseDetails.find(p=>p.number==='PO1').items[0].name,'Synthetic notebooks');
+  assert.equal(initial.purchaseDetails.find(p=>p.number==='PO2').paymentType,'CREDIT');
+  assert.equal(initial.expenseDetails.find(e=>e.category==='Electricity').description,'Shop power bill');
+  assert.equal(initial.supplierPaymentDetails[0].notes,'Partial invoice payment');
+  // A historical correction carries through into the selected month's opening balance.
+  const pastCorrection=await (await request('/api/net-total',{method:'POST',cookie:owner,body:{month:prior,expected:1000,actual:1100,reason:'Prior cash count',clientRef:randomUUID()}})).json();
+  assert.equal(pastCorrection.netTotal,1100);
+  assert.equal((await getNet()).openingBalance,1100);
+  assert.equal((await getNet()).netTotal,1650);
   await request('/api/net-total?month=2026-99',{cookie:owner,status:400});
   const reconcile=async (actual,expected,reason,clientRef=randomUUID(),status=200)=> (await (await request('/api/net-total',{method:'POST',cookie:owner,body:{month,expected,actual,reason,clientRef},status})).json());
   const ref=randomUUID();
-  assert.equal((await reconcile(600,550,'opening balance',ref)).netTotal,600);
-  assert.equal((await reconcile(600,550,'opening balance',ref)).adjustments.length,1);
-  assert.equal((await reconcile(575.25,600,'cash shortage')).netTotal,575.25);
-  await reconcile(590,550,'stale amount',randomUUID(),409);
-  await reconcile(580,575.25,'',randomUUID(),400);
-  assert.equal((await getNet(prior)).netTotal,1000);
+  assert.equal((await reconcile(1700,1650,'cash count',ref)).netTotal,1700);
+  assert.equal((await reconcile(1700,1650,'cash count',ref)).adjustments.length,1);
+  assert.equal((await reconcile(1675.25,1700,'cash shortage')).netTotal,1675.25);
+  await reconcile(1690,1650,'stale amount',randomUUID(),409);
+  await reconcile(1680,1675.25,'',randomUUID(),400);
+  assert.equal((await getNet(prior)).netTotal,1100);
   const after=await snapshot();
   for(const table of Object.keys(before).filter((k)=>k !== 'settings')) assert.deepEqual(after[table],before[table],table+' changed during reconciliation');
   console.log('PASS: Karachi month boundaries, full/partial refunds, cash vs credit purchases, supplier payments, udhaar, paisa precision, idempotency, stale correction rejection');
@@ -180,10 +193,10 @@ test('v3 migration, owner authorization, monthly cash flow, reconciliation, and 
   const bill=await (await request('/api/bills',{method:'POST',cookie:shop,status:201,body:{items:[{itemId:1,name:'Test pen',quantity:1,price:50,total:50,costPrice:20}],discount:0,paymentType:'CASH',clientRef:randomUUID()}})).json();
   assert.equal(bill.total,50);
   assert.equal((await (await request('/api/items?id=1',{cookie:shop})).json()).quantity,99);
-  assert.equal((await getNet()).netTotal,625.25);
+  assert.equal((await getNet()).netTotal,1725.25);
   const purchase=await (await request('/api/purchases',{method:'POST',cookie:shop,status:201,body:{supplierId:1,supplierName:'Synthetic supplier',paymentType:'CASH',items:[{itemId:1,name:'Test pen',quantity:2,costPrice:20,expiryDate:null}]}})).json();
   assert.equal(purchase.total,40);
-  assert.equal((await getNet()).netTotal,585.25);
+  assert.equal((await getNet()).netTotal,1685.25);
   // Optional browser smoke coverage. Install Playwright and Chromium locally and
   // run RUN_UI_TESTS=1 npm run test:owner. This still uses only the synthetic DB.
   if (process.env.RUN_UI_TESTS === '1') {
@@ -208,9 +221,17 @@ test('v3 migration, owner authorization, monthly cash flow, reconciliation, and 
       await page.getByRole('heading',{name:'Owner access'}).waitFor();
       await page.getByLabel('Owner password').fill(password);
       await page.getByRole('button',{name:'Unlock owner controls'}).click();
-      await page.getByText('Calculated net',{exact:true}).waitFor();
-      assert.ok(await page.getByText('Rs. 585.25',{exact:true}).first().isVisible());
-      await page.getByLabel('Actual amount (Rs.)').fill('590.25');
+      await page.getByText('Calculated balance',{exact:true}).waitFor();
+      assert.ok(await page.getByText('Rs. 1,685.25',{exact:true}).first().isVisible());
+      await page.getByRole('button',{name:'Expenses (2)'}).click();
+      await page.getByText('Shop power bill',{exact:true}).waitFor();
+      await page.getByRole('button',{name:'Supplier payments (1)'}).click();
+      await page.getByText('Partial invoice payment',{exact:true}).waitFor();
+      await page.getByRole('button',{name:'Purchases (3)'}).click();
+      await page.getByLabel('Search transactions').fill('Synthetic notebooks');
+      await page.getByRole('cell',{name:'Synthetic notebooks',exact:true}).waitFor();
+      await page.getByLabel('Search transactions').fill('');
+      await page.getByLabel('Actual amount (Rs.)').fill('1690.25');
       await page.getByLabel('Reason',{exact:true}).fill('Synthetic browser correction');
       await page.getByRole('button',{name:'Save correction'}).click();
       await page.getByText('Correction recorded.',{exact:true}).waitFor();
@@ -240,7 +261,7 @@ test('v3 migration, owner authorization, monthly cash flow, reconciliation, and 
       ]);
       assert.equal(billResponse.status(),201);
       assert.equal((await billResponse.json()).total,50);
-      assert.equal((await getNet()).netTotal,640.25);
+      assert.equal((await getNet()).netTotal,1740.25);
       assert.deepEqual(errors,[]);
       console.log('PASS: Chromium UI login, owner lock, stock controls, reconciliation, relock, and F2/F10 cashier checkout');
     } finally { await browser.close(); }

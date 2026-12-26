@@ -249,13 +249,20 @@ The existing SMTP configuration and scheduler are unchanged.
 Net Total uses Pakistan-local calendar months and cash-flow timing: cash/card
 sales and real udhaar repayments, minus actual cash refunds, cash stock purchases,
 supplier repayments and separately entered expenses. Credit purchases are shown
-but not deducted until payment. This is not accounting profit or an automatic bank
-balance; it excludes an opening balance unless that is explicitly reconciled.
+but not deducted until payment. The opening balance is the sum of all earlier recorded monthly cash flows and
+corrections. It begins at zero before recorded history; the closing balance is
+carried into the next month automatically, including months with no sales.
+Existing correction deltas are preserved. If prior activity or an opening
+balance was not recorded, reconcile the current closing balance against actual
+money once. This is not accounting profit or an automatic bank balance.
 
 Reconcile by entering the actual amount and a reason. Only the signed difference
 is appended to the new ledger, retaining the prior calculated amount and actual
 amount. Existing transactions are never edited. Future transactions still change
 the net total. Corrections are month-specific and can be corrected again with a
-new, auditable adjustment.
+new, auditable adjustment. Changes to an earlier month also affect the opening
+balance of every later month. Transaction details are read from existing
+purchase invoices and their original item lines, expenses and supplier payments.
+No new schema migration is needed for the carry-forward change.
 
 Run the synthetic regression suite with `npm run build && npm run test:owner`.
